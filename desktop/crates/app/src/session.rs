@@ -10,8 +10,10 @@ use term::{PaneState, SEED_FORMAT, Tile};
 
 pub struct Pane {
     pub tile: Tile,
-    id: String,
-    window: String,
+    pub id: String,
+    pub window: String,
+    /// The pane's and its window's size at the last seed: `(cols, rows, win_w, win_h)`.
+    pub size: Option<(usize, usize, usize, usize)>,
     /// The first `seq` of an in-flight seed; output is dropped until it lands,
     /// because everything before the capture's reply is already in the capture.
     pending: Option<u64>,
@@ -22,7 +24,17 @@ pub struct Pane {
 pub type Feed = (Arc<Mutex<Pane>>, async_channel::Receiver<()>);
 
 /// The control client; dropping it detaches, which ends the reader thread.
-pub struct Session(#[allow(dead_code)] Arc<Mutex<Client>>);
+pub struct Session(Arc<Mutex<Client>>);
+
+impl Session {
+    /// Each command on its own line, so one failing does not drop the others.
+    pub fn send(&self, cmds: &[String]) {
+        let mut c = self.0.lock().unwrap();
+        for cmd in cmds {
+            let _ = c.send(&[cmd]);
+        }
+    }
+}
 
 /// Attach to `session` and stream `panes` (`(%pane, @window)`), each seeded first.
 pub fn attach(
@@ -45,6 +57,7 @@ pub fn attach(
             window: window.clone(),
             pending: None,
             state: None,
+            size: None,
         }));
         reseed(&client, &mut pane.lock().unwrap());
         let (tx, rx) = async_channel::bounded(1);
@@ -76,6 +89,7 @@ pub fn attach(
                                     .and_then(|l| PaneState::parse(l));
                             } else if seq == first + 1 {
                                 if let (true, Some(st)) = (ok, p.state.take()) {
+                                    p.size = Some((st.cols, st.rows, st.window.0, st.window.1));
                                     p.tile.seed(&st, &lines);
                                 }
                                 p.pending = None;

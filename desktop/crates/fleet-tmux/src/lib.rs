@@ -5,9 +5,10 @@
 //! against the `%output` around it: output that arrives before a
 //! `capture-pane` reply is already in the capture.
 
+use std::collections::VecDeque;
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
 #[derive(Debug, PartialEq)]
@@ -31,7 +32,12 @@ pub struct Client {
     child: Child,
     stdin: ChildStdin,
     sent: u64,
+    lines: Lines,
 }
+
+/// Per line sent, the `seq` just past its last command: a failed command drops
+/// the rest of its line, which then gets no replies.
+type Lines = Arc<Mutex<VecDeque<u64>>>;
 
 impl Client {
     pub fn attach(socket: &str, session: &str) -> io::Result<(Client, mpsc::Receiver<Event>)> {
@@ -45,8 +51,12 @@ impl Client {
         let stdin = child.stdin.take().expect("piped stdin");
         let stdout = child.stdout.take().expect("piped stdout");
         let (tx, rx) = mpsc::channel();
+        let lines = Lines::default();
+        let mut parser = Parser {
+            lines: lines.clone(),
+            ..Default::default()
+        };
         thread::spawn(move || {
-            let mut parser = Parser::default();
             let mut reader = BufReader::new(stdout);
             let mut line = Vec::new();
             loop {
@@ -69,23 +79,27 @@ impl Client {
                 }
             }
         });
-        Ok((
-            Client {
-                child,
-                stdin,
-                sent: 0,
-            },
-            rx,
-        ))
+        let mut c = Client {
+            child,
+            stdin,
+            sent: 0,
+            lines,
+        };
+        // Out of tmux's size calculation: under `window-size latest` a control
+        // client would otherwise lend its default 80x24 to every window of the
+        // session, the ones a terminal is showing included.
+        c.send(&["refresh-client -f ignore-size"])?;
+        Ok((c, rx))
     }
 
     /// Send commands as one line, so tmux runs them back to back with no pane
     /// output in between. Each gets its own [`Event::Reply`]; returns the first's `seq`.
     pub fn send(&mut self, cmds: &[&str]) -> io::Result<u64> {
-        writeln!(self.stdin, "{}", cmds.join(" ; "))?;
-        self.stdin.flush()?;
         let first = self.sent + 1;
         self.sent += cmds.len() as u64;
+        self.lines.lock().unwrap().push_back(self.sent + 1);
+        writeln!(self.stdin, "{}", cmds.join(" ; "))?;
+        self.stdin.flush()?;
         Ok(first)
     }
 }
@@ -103,6 +117,7 @@ impl Drop for Client {
 pub struct Parser {
     block: Option<Vec<Vec<u8>>>,
     replies: u64,
+    lines: Lines,
 }
 
 impl Parser {
@@ -115,7 +130,16 @@ impl Parser {
             }
             let lines = self.block.take().unwrap_or_default();
             let seq = self.replies;
-            self.replies += 1;
+            let mut sent = self.lines.lock().unwrap();
+            while sent.front().is_some_and(|&end| end <= seq) {
+                sent.pop_front();
+            }
+            // A failed command drops the rest of its line: skip their seqs.
+            self.replies = match err {
+                true => sent.pop_front().unwrap_or(seq + 1),
+                false => seq + 1,
+            };
+            drop(sent);
             return Some(Event::Reply {
                 seq,
                 ok: end,
@@ -165,9 +189,41 @@ pub fn unescape(s: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Quote a string as one tmux command argument.
+/// Quote a string as one tmux command argument, on one line: control bytes
+/// become `\ooo` escapes, and `$` is escaped so nothing expands.
 pub fn quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', r"'\''"))
+    let mut q = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '\\' | '"' | '$' => {
+                q.push('\\');
+                q.push(c);
+            }
+            c if (c as u32) < 0x20 || c == '\x7f' => q += &format!("\\{:03o}", c as u32),
+            c => q.push(c),
+        }
+    }
+    q + "\""
+}
+
+/// `send-keys` commands typing `bytes` into `pane`: ASCII (control bytes
+/// included) as hex, other text literally, since `-H` would read a byte above
+/// 0x7f as a Latin-1 character and re-encode it.
+pub fn send_keys(pane: &str, bytes: &[u8]) -> Vec<String> {
+    bytes
+        .chunk_by(|a, b| a.is_ascii() == b.is_ascii())
+        .map(|run| {
+            if run[0].is_ascii() {
+                let hex: Vec<String> = run.iter().map(|b| format!("{b:02x}")).collect();
+                format!("send-keys -t {pane} -H {}", hex.join(" "))
+            } else {
+                format!(
+                    "send-keys -t {pane} -l -- {}",
+                    quote(&String::from_utf8_lossy(run))
+                )
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -233,7 +289,45 @@ mod tests {
     }
 
     #[test]
-    fn quotes_single_quotes() {
-        assert_eq!(quote("it's"), r"'it'\''s'");
+    fn quotes_onto_one_line() {
+        assert_eq!(
+            quote("it's $HOME \"x\"\\\n"),
+            r#""it's \$HOME \"x\"\\\012""#
+        );
+    }
+
+    #[test]
+    fn keys_split_ascii_hex_from_literal_text() {
+        assert_eq!(
+            send_keys("%3", "a\x1bé✓b".as_bytes()),
+            [
+                "send-keys -t %3 -H 61 1b",
+                "send-keys -t %3 -l -- \"é✓\"",
+                "send-keys -t %3 -H 62"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_error_skips_the_rest_of_its_line() {
+        let mut p = Parser::default();
+        // Lines: attach (0); [1, 2] where 1 fails so 2 never runs; [3].
+        p.lines.lock().unwrap().extend([3, 4]);
+        let seqs: Vec<_> = [
+            &b"%begin 1 1 0"[..],
+            b"%end 1 1 0",
+            b"%begin 2 2 1",
+            b"%error 2 2 1",
+            b"%begin 3 3 1",
+            b"%end 3 3 1",
+        ]
+        .iter()
+        .filter_map(|l| p.line(l))
+        .map(|e| match e {
+            Event::Reply { seq, ok, .. } => (seq, ok),
+            _ => panic!(),
+        })
+        .collect();
+        assert_eq!(seqs, [(0, true), (1, false), (3, true)]);
     }
 }

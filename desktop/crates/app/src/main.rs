@@ -146,10 +146,13 @@ fn fleet_window() {
             .get("events")
             .filter(|_| fixture.is_none())
             .map(Into::into),
-        socket: std::env::var("AGENT_FLEET_SOCKET")
-            .ok()
-            .or_else(|| caps.get("socket").cloned())
+        // `capabilities` already honours AGENT_FLEET_SOCKET.
+        socket: caps
+            .get("socket")
+            .cloned()
+            .or_else(|| std::env::var("AGENT_FLEET_SOCKET").ok())
             .unwrap_or_else(|| "agent-fleet".into()),
+        cache_dir: caps.get("cache_dir").map(Into::into),
         af,
         snapshot,
         theme,
@@ -168,8 +171,12 @@ fn fleet_window() {
             ))),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |_, cx| cx.new(|cx| fleet::Fleet::new(cfg, cx)))
-            .expect("open window");
+        gpui_kit::open_window(options, cx, |window, cx| {
+            let f = cx.new(|cx| fleet::Fleet::new(cfg, cx));
+            window.focus(&f.read(cx).focus(), cx);
+            f
+        })
+        .expect("open window");
         cx.activate(true);
     });
 }

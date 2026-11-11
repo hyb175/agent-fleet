@@ -189,6 +189,22 @@ iTerm2 uses for its tmux integration:
 
 ### 5.2 Size ownership: a terminal client wins
 
+**Correction (2026-11-10, tmux 3.7c).** `refresh-client -C @W:CxR` is the wrong
+tool under the fleet's `window-size latest`: once a control client has set any
+size, it counts as the latest client for every window of its session and lends
+its default 80x24 to all of them, including the one a terminal is showing, which
+stays shrunk after the control client leaves; `-C @W:` does not release a window
+(it falls to 80x24). So the app's client sets `refresh-client -f ignore-size`
+on attach and takes no part in tmux's size calculation, and sizes a window the
+way `presize.sh` does: `resize-window -t @W -x … -y …`, then `set -wu -t @W
+window-size` so no client holds it, then `resize-pane` on the agent so the rail
+keeps its width. A terminal that switches to such a window takes it, and the app
+sizes it again once the terminal leaves. Checked on a scratch server: the
+terminal's window kept 160x49 while the app sized another window of its session
+to 70x20. A failed command drops the rest of its control-mode command line, so
+`fleet-tmux` numbers replies per line and the app sends sizing commands one per
+line.
+
 **P6 done:** with a normal terminal client attached at 160x50 and the app's
 control client requesting 80x20 for the same window, the window became 80x20 and
 stayed so while the normal client typed, then returned to 160x49 when the
@@ -546,7 +562,7 @@ installed, mirroring `Prefix g` for `desk`.
 | --- | --- | --- | --- |
 | M0 | Remaining proofs: P3, P4, P5, P7 | each recorded in this doc with versions, like the runtime contract's proofs |
 | M1 | Read-only: rail, one terminal tile (no input), inbox, events toasts, staleness | a cold-booted fleet displays in the app with every state glyph correct against the snapshot fixtures | **first cut done** (2026-11-10): `fleet-desktop` with no arguments opens the fleet. `fleet-core` reads the snapshot by the rules the Go reader follows and is tested against the same fixtures: every state glyph, tree guide and subtitle of the rail, the picker order (`mixed.picker-order`), the inbox order, short and extra-field rows, staleness, every theme preset. The window shows the rail, the selected agent's terminal (one control client per workspace with a tile, every agent of that workspace kept warm), the inbox, and toasts from `events --since` run when the log changes; the first poll only takes the cursor. Ran against the live fleet on NixOS (Xvfb) with no window resized; macOS CI opens it over `mixed.snapshot`. Open: the tile renders at the pane's own size and clips (resize is M2), tile colors are fixed rather than the theme's, and the snapshot and events log are polled by mtime every 100 and 200 ms rather than watched. |
-| M2 | Interactive: keys, paste, mouse, selection, scrollback, resize with size ownership, answer, send, interrupt, kill, spawn, palette; editor tiles with cursor shape, focus events, OSC 52 clipboard and curly underlines; F1, F4, F5, F6 | the agent-fleet flows in `t-send.sh` pass when driven from the app, and a Neovim tile yanks to the macOS pasteboard and comes back after a cold boot |
+| M2 | Interactive: keys, paste, mouse, selection, scrollback, resize with size ownership, answer, send, interrupt, kill, spawn, palette; editor tiles with cursor shape, focus events, OSC 52 clipboard and curly underlines; F1, F4, F5, F6 | the agent-fleet flows in `t-send.sh` pass when driven from the app, and a Neovim tile yanks to the macOS pasteboard and comes back after a cold boot | **first slice done** (2026-11-10): keys (xterm encoding by the `Term`'s modes, `term::keys`; ASCII as `send-keys -H`, other text as `send-keys -l`, since `-H` re-encodes bytes above 0x7f as Latin-1), paste through `set-buffer` + `paste-buffer -p -d`, the Ctrl-a leader (Ctrl-a Ctrl-a, j/k, Space), F4 (`panes/<pane>.typed`, at most every 500 ms; `send` refuses `human_active` on it), and sizing with terminal ownership (below). Driven end to end on NixOS under Xvfb with xdotool against a scratch fleet: keys and a paste arrived byte-exact, the selected agent's window was sized to the tile with the rail kept, and a window a terminal was showing was left alone. |
 | M3 | Views and the Customize workflow; presets; F2, F3 | the headless customize test passes, and a hand-edited view reloads live |
 | M4 | Notifications, onboarding, packaging: a signed, notarized `.app` first (macOS shows notifications only for a bundled app identity), then a Nix flake output and `.deb`/AppImage | the `.app` from CI installs and runs on a clean Mac; Linux artifacts run on NixOS |
 

@@ -50,12 +50,15 @@ impl Dimensions for Size {
 
 pub use alacritty_terminal::term::TermMode as Mode;
 
+pub mod keys;
+
 /// What `display-message -p` prints for a seed, just before its `capture-pane`.
 /// Bracketed paste and focus reporting have no tmux format and need none:
 /// paste goes through `paste-buffer -p`, focus through `select-pane`.
 pub const SEED_FORMAT: &str = "#{pane_width} #{pane_height} #{cursor_x} #{cursor_y} #{alternate_on} \
 #{cursor_flag} #{insert_flag} #{keypad_cursor_flag} #{keypad_flag} #{mouse_standard_flag} \
-#{mouse_button_flag} #{mouse_all_flag} #{mouse_sgr_flag} #{wrap_flag} #{cursor_shape} #{cursor_blinking}";
+#{mouse_button_flag} #{mouse_all_flag} #{mouse_sgr_flag} #{wrap_flag} #{cursor_shape} #{cursor_blinking} \
+#{window_width} #{window_height}";
 
 /// A pane's size, cursor and terminal modes, as tmux reports them.
 #[derive(Debug, PartialEq)]
@@ -74,6 +77,8 @@ pub struct PaneState {
     pub wrap: bool,
     /// DECSCUSR: 0 default, 1/2 block, 3/4 underline, 5/6 bar (odd blinks).
     pub cursor_style: u8,
+    /// The window holding the pane (wider than it beside the fleet's rail).
+    pub window: (usize, usize),
 }
 
 impl PaneState {
@@ -98,6 +103,8 @@ impl PaneState {
             wrap,
             shape,
             blink,
+            ww,
+            wh,
         ] = f[..]
         else {
             return None;
@@ -129,6 +136,7 @@ impl PaneState {
             } else {
                 base
             },
+            window: (ww.parse().ok()?, wh.parse().ok()?),
         })
     }
 }
@@ -350,7 +358,7 @@ mod tests {
     fn seed_replays_a_capture() {
         let mut t = Tile::new(10, 3);
         t.feed(b"stale junk\x1b[?1000h");
-        let st = PaneState::parse(b"10 3 3 1 0 1 0 0 0 0 0 0 0 1 default 0").unwrap();
+        let st = PaneState::parse(b"10 3 3 1 0 1 0 0 0 0 0 0 0 1 default 0 10 3").unwrap();
         t.seed(&st, &[b"\x1b[1mone".to_vec(), b"two".to_vec()]);
         t.feed(b"!");
         assert!(
@@ -368,7 +376,7 @@ mod tests {
 
     #[test]
     fn parses_pane_state() {
-        let st = PaneState::parse(b"100 30 4 7 1 1 0 1 1 0 1 1 1 1 bar 0").unwrap();
+        let st = PaneState::parse(b"100 30 4 7 1 1 0 1 1 0 1 1 1 1 bar 0 131 30").unwrap();
         assert_eq!(
             st,
             PaneState {
@@ -384,6 +392,7 @@ mod tests {
                 sgr_mouse: true,
                 wrap: true,
                 cursor_style: 6,
+                window: (131, 30),
             }
         );
         assert_eq!(PaneState::parse(b"100 30"), None);

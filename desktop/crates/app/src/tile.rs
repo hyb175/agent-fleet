@@ -4,7 +4,7 @@
 use crate::session::Pane;
 use crate::stats::Stats;
 use gpui_kit::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use term::Rgb;
@@ -18,7 +18,9 @@ const FONT: &str = "Menlo";
 const FONT: &str = "DejaVu Sans Mono";
 
 pub struct TileView {
-    pane: Arc<Mutex<Pane>>,
+    /// Set at layout to how many cells fit the tile, for the window sizer.
+    pub fit: Rc<Cell<(usize, usize)>>,
+    pub pane: Arc<Mutex<Pane>>,
     family: SharedString,
     stats: Option<Rc<RefCell<Stats>>>,
 }
@@ -43,6 +45,7 @@ impl TileView {
         })
         .detach();
         TileView {
+            fit: Rc::default(),
             pane,
             family: family(),
             stats,
@@ -68,14 +71,19 @@ struct Frame {
 
 impl Render for TileView {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let (pane, family, stats) = (self.pane.clone(), self.family.clone(), self.stats.clone());
+        let (pane, family, stats, fit) = (
+            self.pane.clone(),
+            self.family.clone(),
+            self.stats.clone(),
+            self.fit.clone(),
+        );
         div()
             .size_full()
             .overflow_hidden()
             .bg(hsla(term::BG))
             .child(
                 canvas(
-                    move |bounds, window, _| layout(&pane, &family, bounds, window),
+                    move |bounds, window, _| layout(&pane, &family, &fit, bounds, window),
                     move |_, frame: Frame, window, cx| {
                         for q in frame.quads {
                             window.paint_quad(q);
@@ -97,6 +105,7 @@ impl Render for TileView {
 fn layout(
     pane: &Mutex<Pane>,
     family: &SharedString,
+    fit: &Cell<(usize, usize)>,
     bounds: Bounds<Pixels>,
     window: &mut Window,
 ) -> Frame {
@@ -107,6 +116,10 @@ fn layout(
     let cell_w = ts
         .advance(ts.resolve_font(&base), size, 'm')
         .map_or(px(8.), |s| s.width);
+    fit.set((
+        (bounds.size.width / cell_w).floor() as usize,
+        (bounds.size.height / px(LINE_H)).floor() as usize,
+    ));
     let mut frame = Frame {
         quads: Vec::new(),
         text: Vec::new(),

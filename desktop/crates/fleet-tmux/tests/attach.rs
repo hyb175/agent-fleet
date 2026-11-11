@@ -76,3 +76,72 @@ fn streams_output_and_replies() {
         String::from_utf8_lossy(&echoed)
     );
 }
+
+/// Wait for the reply to `seq`, returning its status and lines.
+fn reply(rx: &std::sync::mpsc::Receiver<Event>, seq: u64) -> (bool, Vec<Vec<u8>>) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(Event::Reply { seq: s, ok, lines }) if s == seq => return (ok, lines),
+            Ok(Event::Exit(r)) => panic!("control client exited: {r:?}"),
+            _ => {}
+        }
+    }
+    panic!("no reply to {seq}")
+}
+
+#[test]
+fn keys_arrive_byte_exact_and_replies_stay_numbered_after_an_error() {
+    let srv = Server(format!("fleet-tmux-keys-{}", std::process::id()));
+    // The pane prints the hex of the first 9 bytes it reads, raw.
+    tmux(
+        &srv.0,
+        &[
+            "new-session",
+            "-d",
+            "-s",
+            "k",
+            "-x",
+            "80",
+            "-y",
+            "24",
+            "stty raw -echo; head -c 9 | od -An -tx1 | tr -d ' \\n'; echo; sleep 30",
+        ],
+    );
+    let pane = tmux(
+        &srv.0,
+        &["display-message", "-p", "-t", "=k:", "#{pane_id}"],
+    );
+    let (mut c, rx) = Client::attach(&srv.0, "k").unwrap();
+
+    // A failing command drops the rest of its line; the next line's reply
+    // must still carry the next line's seq.
+    let bad = c
+        .send(&["resize-window -t @999 -x 5", "display-message -p never"])
+        .unwrap();
+    let good = c.send(&["display-message -p after"]).unwrap();
+    assert!(!reply(&rx, bad).0);
+    assert_eq!(reply(&rx, good), (true, vec![b"after".to_vec()]));
+
+    let text = "it's \"$HOME\" \\ é\n✓";
+    let s = c
+        .send(&[
+            &format!("set-buffer -b t -- {}", fleet_tmux::quote(text)),
+            "show-buffer -b t",
+        ])
+        .unwrap();
+    let (_, lines) = reply(&rx, s + 1);
+    assert_eq!(lines.join(&b'\n'), text.as_bytes());
+
+    std::thread::sleep(Duration::from_millis(300)); // stty raw before the keys
+    for cmd in fleet_tmux::send_keys(&pane, "a\x1bé✓b\x7f".as_bytes()) {
+        c.send(&[&cmd]).unwrap();
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut screen = String::new();
+    while Instant::now() < deadline && !screen.contains("7f") {
+        std::thread::sleep(Duration::from_millis(100));
+        screen = tmux(&srv.0, &["capture-pane", "-p", "-t", &pane]);
+    }
+    assert_eq!(screen.trim(), "611bc3a9e29c93627f");
+}

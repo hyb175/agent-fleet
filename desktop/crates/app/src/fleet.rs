@@ -1,13 +1,18 @@
-//! The fleet window, read-only: the rail, one terminal tile for the selected
-//! agent, the inbox, toasts from the events stream, and the stale banner.
+//! The fleet window: the rail, one terminal tile for the selected agent (keys
+//! and paste go to it), the inbox, toasts from the events stream, the stale
+//! banner. Ctrl-a is the leader: Ctrl-a Ctrl-a sends a literal Ctrl-a, j/k
+//! move through the rail, Space jumps to the agent waiting longest.
 
 use crate::session::{self, Session};
 use crate::tile::TileView;
 use fleet_core::{self as core, Events, Row, Snapshot, Theme};
 use gpui_kit::*;
-use std::collections::HashMap;
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use term::keys::{Key, Mods, encode};
 
 pub struct Config {
     pub af: Option<PathBuf>,
@@ -16,6 +21,8 @@ pub struct Config {
     pub events: Option<PathBuf>,
     pub socket: String,
     pub theme: Theme,
+    /// Where `panes/<pane>.typed` goes, which `send` reads as a human typing.
+    pub cache_dir: Option<PathBuf>,
 }
 
 pub struct Fleet {
@@ -29,6 +36,14 @@ pub struct Fleet {
     tiles: HashMap<String, Entity<TileView>>,
     tile_err: Option<String>,
     toasts: Vec<(Instant, String)>,
+    focus: FocusHandle,
+    leader: bool,
+    /// Cells that fit the tile; every attached agent's window is sized to it.
+    fit: Rc<Cell<(usize, usize)>>,
+    /// Per pane, the size last asked for and when, so a window someone else
+    /// sizes back (presize on a terminal resize) is retried, not spammed.
+    sized: HashMap<String, ((usize, usize), Instant)>,
+    typed: Option<Instant>,
 }
 
 const TOAST_FOR: Duration = Duration::from_secs(6);
@@ -70,6 +85,7 @@ impl Fleet {
                     f.frame += spinning as usize;
                     f.now = now;
                     f.toasts.retain(|(t, _)| t.elapsed() < TOAST_FOR);
+                    f.size_windows(cx);
                     if let Some(s) = fresh {
                         f.snap = s;
                         dirty = true;
@@ -144,6 +160,230 @@ impl Fleet {
             tiles: HashMap::new(),
             tile_err: None,
             toasts: Vec::new(),
+            focus: cx.focus_handle(),
+            leader: false,
+            fit: Rc::default(),
+            sized: HashMap::new(),
+            typed: None,
+        }
+    }
+
+    pub fn focus(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
+    fn session_of(&self, pane: &str) -> Option<&Session> {
+        self.attached
+            .values()
+            .find(|(_, panes)| panes.iter().any(|p| p == pane))
+            .map(|(s, _)| s)
+    }
+
+    fn key(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let k = &ev.keystroke;
+        let m = k.modifiers;
+        if k.key == "v" && (m.platform || (m.control && m.shift)) {
+            return self.paste(cx);
+        }
+        if m.platform {
+            return; // Cmd chords stay with the app.
+        }
+        if self.leader {
+            self.leader = false;
+            cx.notify();
+            match k.key.as_str() {
+                "a" if m.control => self.type_bytes(&[0x01]),
+                "j" | "down" => self.step(1, cx),
+                "k" | "up" => self.step(-1, cx),
+                "space" => {
+                    let first = self
+                        .snap
+                        .as_ref()
+                        .ok()
+                        .and_then(|s| core::inbox(s).first().map(|a| a.pane.clone()));
+                    if let Some(p) = first {
+                        self.select(p, cx);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        if m.control && k.key == "a" {
+            self.leader = true;
+            return cx.notify();
+        }
+        let key = match k.key.as_str() {
+            "enter" => Key::Enter,
+            "tab" => Key::Tab,
+            "backspace" => Key::Backspace,
+            "escape" => Key::Escape,
+            "up" => Key::Up,
+            "down" => Key::Down,
+            "left" => Key::Left,
+            "right" => Key::Right,
+            "home" => Key::Home,
+            "end" => Key::End,
+            "pageup" => Key::PageUp,
+            "pagedown" => Key::PageDown,
+            "insert" => Key::Insert,
+            "delete" => Key::Delete,
+            "space" => Key::Text(" "),
+            f if f.len() > 1 && f.starts_with('f') && f[1..].parse::<u8>().is_ok() => {
+                Key::F(f[1..].parse().unwrap())
+            }
+            // Option is Alt: the key, not the character macOS composes for it.
+            key if m.control || m.alt => Key::Text(key),
+            _ => match &k.key_char {
+                Some(t) => Key::Text(t),
+                None => return,
+            },
+        };
+        let Some(tile) = self.selected.as_ref().and_then(|p| self.tiles.get(p)) else {
+            return;
+        };
+        let mode = tile.read(cx).pane.lock().unwrap().tile.mode();
+        let mods = Mods {
+            ctrl: m.control,
+            alt: m.alt,
+            shift: m.shift,
+        };
+        if let Some(bytes) = encode(key, mods, mode) {
+            self.type_bytes(&bytes);
+        }
+    }
+
+    fn type_bytes(&mut self, bytes: &[u8]) {
+        let Some(pane) = self.selected.clone() else {
+            return;
+        };
+        let Some(s) = self.session_of(&pane) else {
+            return;
+        };
+        s.send(&fleet_tmux::send_keys(&pane, bytes));
+        self.mark_typed(&pane);
+    }
+
+    /// Tell `send` a human is typing here (at most every 500 ms).
+    fn mark_typed(&mut self, pane: &str) {
+        if self
+            .typed
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(500))
+        {
+            return;
+        }
+        self.typed = Some(Instant::now());
+        if let Some(dir) = &self.cfg.cache_dir {
+            let f = std::fs::File::options()
+                .create(true)
+                .append(true)
+                .open(dir.join("panes").join(format!("{pane}.typed")));
+            if let Ok(f) = f {
+                let _ = f.set_modified(SystemTime::now());
+            }
+        }
+    }
+
+    /// Paste through a tmux buffer, so tmux brackets it if the pane asked.
+    fn paste(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) else {
+            return;
+        };
+        let Some(pane) = self.selected.clone() else {
+            return;
+        };
+        let Some(s) = self.session_of(&pane) else {
+            return;
+        };
+        s.send(&[
+            format!("set-buffer -b fleet-paste -- {}", fleet_tmux::quote(&text)),
+            format!("paste-buffer -p -d -b fleet-paste -t {pane}"),
+        ]);
+        self.mark_typed(&pane);
+    }
+
+    /// Select the agent `d` rows down the rail (wrapping).
+    fn step(&mut self, d: isize, cx: &mut Context<Self>) {
+        let Ok(s) = &self.snap else { return };
+        let order: Vec<String> = core::rail(s)
+            .into_iter()
+            .filter_map(|r| match r {
+                Row::Agent(a, _) => Some(a.pane.clone()),
+                Row::Space(_) => None,
+            })
+            .collect();
+        if order.is_empty() {
+            return;
+        }
+        let at = self
+            .selected
+            .as_ref()
+            .and_then(|p| order.iter().position(|o| o == p))
+            .unwrap_or(0);
+        let next = (at as isize + d).rem_euclid(order.len() as isize) as usize;
+        self.select(order[next].clone(), cx);
+    }
+
+    /// Windows a terminal is showing: the terminal sizes them, never the app.
+    fn owned(&self) -> HashSet<String> {
+        self.snap.as_ref().map_or_else(
+            |_| HashSet::new(),
+            |s| {
+                s.clients
+                    .iter()
+                    .filter(|c| c.name != "-")
+                    .map(|c| c.window.clone())
+                    .collect()
+            },
+        )
+    }
+
+    /// Size every attached agent's window so the agent pane fills the tile,
+    /// except windows a terminal is showing. Done up front, not on a switch,
+    /// so switching never waits on an agent's repaint (design 5.5). The
+    /// window is resized and its `window-size` unset, as presize does: no
+    /// client holds the size, so a terminal that switches to it takes it.
+    fn size_windows(&mut self, cx: &mut Context<Self>) {
+        let (fc, fr) = self.fit.get();
+        if fc < 10 || fr < 3 {
+            return;
+        }
+        let owned = self.owned();
+        let mut out: Vec<(String, Vec<String>)> = Vec::new();
+        for (id, tile) in &self.tiles {
+            let p = tile.read(cx).pane.clone();
+            let p = p.lock().unwrap();
+            let Some((pc, pr, ww, wh)) = p.size else {
+                continue;
+            };
+            if owned.contains(&p.window) || (pc, pr) == (fc, fr) {
+                self.sized.remove(id);
+                continue;
+            }
+            if self.sized.get(id).is_some_and(|(want, at)| {
+                *want == (fc, fr) && at.elapsed() < Duration::from_secs(2)
+            }) {
+                continue;
+            }
+            self.sized.insert(id.clone(), ((fc, fr), Instant::now()));
+            let w = &p.window;
+            out.push((
+                id.clone(),
+                vec![
+                    format!(
+                        "resize-window -t {w} -x {} -y {}",
+                        ww + fc - pc,
+                        wh + fr - pr
+                    ),
+                    format!("set -wu -t {w} window-size"),
+                    format!("resize-pane -t {id} -x {fc} -y {fr}"),
+                ],
+            ));
+        }
+        for (id, cmds) in out {
+            if let Some(s) = self.session_of(&id) {
+                s.send(&cmds);
+            }
         }
     }
 
@@ -204,8 +444,15 @@ impl Fleet {
         match session::attach(&self.cfg.socket, &session, &panes) {
             Ok((client, feeds)) => {
                 for ((id, _), (p, dirty)) in panes.iter().zip(feeds) {
-                    self.tiles
-                        .insert(id.clone(), cx.new(|cx| TileView::new(p, dirty, None, cx)));
+                    let fit = self.fit.clone();
+                    self.tiles.insert(
+                        id.clone(),
+                        cx.new(|cx| {
+                            let mut tv = TileView::new(p, dirty, None, cx);
+                            tv.fit = fit;
+                            tv
+                        }),
+                    );
                 }
                 self.attached
                     .insert(session, (client, panes.into_iter().map(|p| p.0).collect()));
@@ -229,7 +476,9 @@ impl Render for Fleet {
             .bg(c(t.bg))
             .text_color(c(t.fg))
             .font_family(crate::tile::family())
-            .text_size(px(13.));
+            .text_size(px(13.))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key));
         let snap = match &self.snap {
             Ok(s) => s,
             Err(e) => return root.child(div().p_4().text_color(c(t.muted)).child(e.clone())),
@@ -384,6 +633,7 @@ impl Render for Fleet {
         let shown = sel
             .as_deref()
             .and_then(|p| snap.agents.iter().find(|a| a.pane == p));
+        let owned = self.owned();
         let header = match shown {
             Some(a) => div()
                 .flex()
@@ -404,6 +654,15 @@ impl Render for Fleet {
                     a.window_index,
                     a.name(&per)
                 ))
+                .children(
+                    owned
+                        .contains(&a.window_id)
+                        .then(|| div().text_color(c(t.working)).child("sized by terminal")),
+                )
+                .children(
+                    self.leader
+                        .then(|| div().text_color(c(t.accent)).child("ctrl-a …")),
+                )
                 .child(div().text_color(c(t.muted)).truncate().child(format!(
                     "{} · {}",
                     a.subtitle(),
