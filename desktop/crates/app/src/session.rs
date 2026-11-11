@@ -4,7 +4,7 @@
 use fleet_tmux::{Client, Event};
 use std::collections::HashMap;
 use std::io;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use term::{PaneState, SEED_FORMAT, Tile};
 
@@ -21,10 +21,18 @@ pub struct Pane {
 /// A tile's screen and the signal that it changed (at most one queued).
 pub type Feed = (Arc<Mutex<Pane>>, async_channel::Receiver<()>);
 
+/// The control client; dropping it detaches, which ends the reader thread.
+pub struct Session(#[allow(dead_code)] Arc<Mutex<Client>>);
+
 /// Attach to `session` and stream `panes` (`(%pane, @window)`), each seeded first.
-pub fn attach(socket: &str, session: &str, panes: &[(String, String)]) -> io::Result<Vec<Feed>> {
+pub fn attach(
+    socket: &str,
+    session: &str,
+    panes: &[(String, String)],
+) -> io::Result<(Session, Vec<Feed>)> {
     let (client, events) = Client::attach(socket, session)?;
-    let client = Arc::new(Mutex::new(client));
+    let strong = Arc::new(Mutex::new(client));
+    let client = Arc::downgrade(&strong);
     let mut routes = HashMap::new();
     let mut feeds = Vec::new();
     for (id, window) in panes {
@@ -91,8 +99,14 @@ pub fn attach(socket: &str, session: &str, panes: &[(String, String)]) -> io::Re
                     Event::Exit(reason) => {
                         for (n, (p, _)) in &routes {
                             p.lock().unwrap().tile.feed(
-                                format!("\r\n[detached: {}]", reason.clone().unwrap_or_default())
-                                    .as_bytes(),
+                                format!(
+                                    "\r\n[tmux client exited{}]",
+                                    reason
+                                        .as_ref()
+                                        .map(|r| format!(": {r}"))
+                                        .unwrap_or_default()
+                                )
+                                .as_bytes(),
                             );
                             touched.push(*n);
                         }
@@ -104,10 +118,13 @@ pub fn attach(socket: &str, session: &str, panes: &[(String, String)]) -> io::Re
             ping(&routes, &touched);
         }
     });
-    Ok(feeds)
+    Ok((Session(strong), feeds))
 }
 
-fn reseed(client: &Mutex<Client>, p: &mut Pane) {
+fn reseed(client: &Weak<Mutex<Client>>, p: &mut Pane) {
+    let Some(client) = client.upgrade() else {
+        return;
+    };
     let id = &p.id;
     p.pending = client
         .lock()

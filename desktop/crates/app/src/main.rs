@@ -1,11 +1,14 @@
-//! Fleet Desktop: read-only terminal tiles over live fleet panes, through one
-//! tmux control-mode client per session.
+//! Fleet Desktop: a native window over a running fleet, read-only for now.
 //!
-//!   fleet-desktop [target …]   each target a pane (%12), window or session;
-//!                              default is the server's current pane
+//!   fleet-desktop              the fleet: rail, the selected agent's terminal, inbox
+//!   fleet-desktop target …     a grid of terminal tiles, each target a pane (%12),
+//!                              window or session
 //!
-//! FLEET_DESKTOP_STATS=<secs> prints frame timing after <secs> and quits.
+//! FLEET_DESKTOP_SNAPSHOT=<file> reads that snapshot instead of the live one
+//! (and shows no toasts). FLEET_DESKTOP_STATS=<secs> prints frame timing after
+//! <secs> and quits (grid).
 
+mod fleet;
 mod session;
 mod stats;
 mod tile;
@@ -19,11 +22,11 @@ use std::time::Duration;
 use tile::TileView;
 
 fn main() {
-    let socket = std::env::var("AGENT_FLEET_SOCKET").unwrap_or_else(|_| "agent-fleet".into());
-    let mut targets: Vec<Option<String>> = std::env::args().skip(1).map(Some).collect();
+    let targets: Vec<Option<String>> = std::env::args().skip(1).map(Some).collect();
     if targets.is_empty() {
-        targets.push(None);
+        return fleet_window();
     }
+    let socket = std::env::var("AGENT_FLEET_SOCKET").unwrap_or_else(|_| "agent-fleet".into());
     let fail = |e: String| -> ! {
         eprintln!("fleet-desktop: {e}");
         std::process::exit(1)
@@ -44,13 +47,13 @@ fn main() {
         order.push((i, sessions[i].1.len()));
         sessions[i].1.push((p, w));
     }
-    let feeds: Vec<Vec<session::Feed>> = sessions
+    let (clients, feeds): (Vec<session::Session>, Vec<Vec<session::Feed>>) = sessions
         .iter()
         .map(|(s, panes)| {
             session::attach(&socket, s, panes)
                 .unwrap_or_else(|e| fail(format!("cannot attach to {s} on -L {socket}: {e}")))
         })
-        .collect();
+        .unzip();
     let mut feeds: Vec<Vec<Option<session::Feed>>> = feeds
         .into_iter()
         .map(|v| v.into_iter().map(Some).collect())
@@ -94,6 +97,7 @@ fn main() {
             cx.new(|_| Grid {
                 tiles,
                 stats: stats.clone(),
+                _clients: clients,
             })
         })
         .expect("open window");
@@ -107,6 +111,65 @@ fn main() {
             })
             .detach();
         }
+        cx.activate(true);
+    });
+}
+
+/// The fleet window over the live fleet, found through `agent-fleet capabilities`.
+fn fleet_window() {
+    let af = fleet_core::locate();
+    let caps = af
+        .as_deref()
+        .and_then(|a| fleet_core::capabilities(a).ok())
+        .unwrap_or_default();
+    let fixture = std::env::var_os("FLEET_DESKTOP_SNAPSHOT").map(std::path::PathBuf::from);
+    let Some(snapshot) = fixture
+        .clone()
+        .or_else(|| caps.get("discovery").map(Into::into))
+    else {
+        eprintln!(
+            "fleet-desktop: no agent-fleet on PATH (or AGENT_FLEET_BIN), and no FLEET_DESKTOP_SNAPSHOT"
+        );
+        std::process::exit(1)
+    };
+    let theme = af
+        .as_deref()
+        .and_then(|a| std::fs::canonicalize(a).ok())
+        .and_then(|a| Some(a.parent()?.parent()?.to_path_buf()))
+        .and_then(|root| fleet_core::Theme::resolve(&root))
+        .or_else(|| {
+            fleet_core::Theme::parse(include_str!("../../../../conf/themes/tokyo-night.sh"))
+        })
+        .expect("the default theme parses");
+    let cfg = fleet::Config {
+        events: caps
+            .get("events")
+            .filter(|_| fixture.is_none())
+            .map(Into::into),
+        socket: std::env::var("AGENT_FLEET_SOCKET")
+            .ok()
+            .or_else(|| caps.get("socket").cloned())
+            .unwrap_or_else(|| "agent-fleet".into()),
+        af,
+        snapshot,
+        theme,
+    };
+    gpui_kit::application().run(move |cx| {
+        gpui_kit::init(cx);
+        let options = WindowOptions {
+            titlebar: Some(TitlebarOptions {
+                title: Some("Fleet".into()),
+                ..Default::default()
+            }),
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                None,
+                size(px(1500.), px(900.)),
+                cx,
+            ))),
+            ..Default::default()
+        };
+        gpui_kit::open_window(options, cx, |_, cx| cx.new(|cx| fleet::Fleet::new(cfg, cx)))
+            .expect("open window");
         cx.activate(true);
     });
 }
@@ -138,6 +201,7 @@ fn resolve(socket: &str, target: Option<&str>) -> Result<(String, String, String
 struct Grid {
     tiles: Vec<Entity<TileView>>,
     stats: Option<Rc<RefCell<Stats>>>,
+    _clients: Vec<session::Session>,
 }
 
 impl Render for Grid {

@@ -542,10 +542,10 @@ installed, mirroring `Prefix g` for `desk`.
 
 ## 11. Milestones
 
-| | Scope | Done when |
-| --- | --- | --- |
+| | Scope | Done when | Status |
+| --- | --- | --- | --- |
 | M0 | Remaining proofs: P3, P4, P5, P7 | each recorded in this doc with versions, like the runtime contract's proofs |
-| M1 | Read-only: rail, one terminal tile (no input), inbox, events toasts, staleness | a cold-booted fleet displays in the app with every state glyph correct against the snapshot fixtures |
+| M1 | Read-only: rail, one terminal tile (no input), inbox, events toasts, staleness | a cold-booted fleet displays in the app with every state glyph correct against the snapshot fixtures | **first cut done** (2026-11-10): `fleet-desktop` with no arguments opens the fleet. `fleet-core` reads the snapshot by the rules the Go reader follows and is tested against the same fixtures: every state glyph, tree guide and subtitle of the rail, the picker order (`mixed.picker-order`), the inbox order, short and extra-field rows, staleness, every theme preset. The window shows the rail, the selected agent's terminal (one control client per workspace with a tile, every agent of that workspace kept warm), the inbox, and toasts from `events --since` run when the log changes; the first poll only takes the cursor. Ran against the live fleet on NixOS (Xvfb) with no window resized; macOS CI opens it over `mixed.snapshot`. Open: the tile renders at the pane's own size and clips (resize is M2), tile colors are fixed rather than the theme's, and the snapshot and events log are polled by mtime every 100 and 200 ms rather than watched. |
 | M2 | Interactive: keys, paste, mouse, selection, scrollback, resize with size ownership, answer, send, interrupt, kill, spawn, palette; editor tiles with cursor shape, focus events, OSC 52 clipboard and curly underlines; F1, F4, F5, F6 | the agent-fleet flows in `t-send.sh` pass when driven from the app, and a Neovim tile yanks to the macOS pasteboard and comes back after a cold boot |
 | M3 | Views and the Customize workflow; presets; F2, F3 | the headless customize test passes, and a hand-edited view reloads live |
 | M4 | Notifications, onboarding, packaging: a signed, notarized `.app` first (macOS shows notifications only for a bundled app identity), then a Nix flake output and `.deb`/AppImage | the `.app` from CI installs and runs on a clean Mac; Linux artifacts run on NixOS |

@@ -1635,10 +1635,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fleet-core"
+version = "0.1.0"
+
+[[package]]
 name = "fleet-desktop"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "fleet-core",
  "fleet-tmux",
  "gpui-kit",
  "term",

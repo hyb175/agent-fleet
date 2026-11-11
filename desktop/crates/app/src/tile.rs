@@ -42,15 +42,19 @@ impl TileView {
             }
         })
         .detach();
-        let family = std::env::var("FLEET_DESKTOP_FONT")
-            .unwrap_or_else(|_| FONT.into())
-            .into();
         TileView {
             pane,
-            family,
+            family: family(),
             stats,
         }
     }
+}
+
+/// The monospace family, `$FLEET_DESKTOP_FONT` overriding the platform's.
+pub fn family() -> SharedString {
+    std::env::var("FLEET_DESKTOP_FONT")
+        .unwrap_or_else(|_| FONT.into())
+        .into()
 }
 
 pub fn hsla(c: Rgb) -> Hsla {

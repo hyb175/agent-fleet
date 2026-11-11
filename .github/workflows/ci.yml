@@ -117,6 +117,14 @@ jobs:
           kill -0 "$pid"
           screencapture -x "$RUNNER_TEMP/fleet-desktop.png" || true
           kill "$pid"
+      # The fleet window, read-only, over a snapshot fixture: rail, inbox, stale banner.
+      - name: Open the fleet window
+        run: |
+          FLEET_DESKTOP_SNAPSHOT=$PWD/../tests/fixtures/snapshot/mixed.snapshot ./target/debug/fleet-desktop & pid=$!
+          sleep 8
+          kill -0 "$pid"
+          screencapture -x "$RUNNER_TEMP/fleet-desktop-m1.png" || true
+          kill "$pid"
       # P3: six tiles under a synthetic agent redraw storm; frame timing in the log.
       - name: Six-tile redraw storm
         run: |

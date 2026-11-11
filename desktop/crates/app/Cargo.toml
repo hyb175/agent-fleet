@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+fleet-core.workspace = true
 fleet-tmux.workspace = true
 term.workspace = true
 gpui-kit.workspace = true

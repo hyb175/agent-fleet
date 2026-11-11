@@ -1,0 +1,8 @@
+[package]
+name = "fleet-core"
+description = "The fleet contract the desktop app reads: snapshot, events, verbs, theme"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
