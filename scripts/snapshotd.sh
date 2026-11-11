@@ -193,7 +193,9 @@ build() {
     [[ -n "$s" ]] && SESS_WIN[$s]="$w"
   done < <(tx list-windows -a -F '#{window_active}|#{session_name}|#{window_id}' 2>/dev/null \
            | awk -F'|' '$1=="1"{print $2"|"$3}')
-  clients="$(tx list-clients -F '#{client_name}|#{client_session}' 2>/dev/null)"
+  # Control-mode clients (Fleet Desktop) view no window and size none; a C
+  # record means a terminal is showing that window.
+  clients="$(tx list-clients -F '#{client_control_mode}|#{client_name}|#{client_session}' 2>/dev/null | sed -n 's/^0|//p')"
   if [[ -n "$clients" ]]; then
     while IFS='|' read -r cname csess; do
       [[ -n "$cname" && -n "$csess" ]] || continue

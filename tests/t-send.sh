@@ -220,6 +220,16 @@ out="$(af send "$cp" "codex hello" --op opc --wait 10)"; rc=$?
 check "codex pane consumed by turn_id (rc=$rc): $out" "[[ $rc -eq 0 ]] && grep -q 'status=\(consumed\|turn_ended\) pane=$cp prompt_id=p1' <<<\"\$out\""
 check "codex received the text" "[[ \"\$(cat '$WORK/c.out')\" == 'codex hello' ]]"
 
+# --- Fleet Desktop types through send-keys, which session_activity never
+# sees, so it marks panes/<pane>.typed and send treats that as a human ---
+wait_for 5 "grep -q '^e [0-9]* p1$' '$CACHE/panes/$cp.turns'"
+touch "$CACHE/panes/$cp.typed"
+out="$(af send "$cp" "over the app" --op op13 --wait 10)"; rc=$?
+check "a fresh .typed refuses the send (rc=$rc): $out" "[[ $rc -eq 1 ]] && grep -q 'reason=human_active' <<<\"\$out\""
+touch -t 200001010000 "$CACHE/panes/$cp.typed"
+out="$(af send "$cp" "over the app" --op op13 --wait 10)"; rc=$?
+check "…an old one does not (rc=$rc): $out" "[[ $rc -eq 0 ]] && grep -q 'prompt_id=p2' <<<\"\$out\""
+
 # --- capabilities ---
 # shellcheck disable=SC2034 # read inside the eval'd check() conditions
 caps="$(af capabilities)"

@@ -66,6 +66,13 @@ touch -d '@'"$(( $(date +%s) - 7200 ))" "$PANES/$hp.status" 2>/dev/null \
   || touch -t "$(date -v-2H '+%Y%m%d%H%M.%S' 2>/dev/null)" "$PANES/$hp.status" 2>/dev/null
 check "done record carries age"        "wait_snap 'claude|done|[0-9]*|7[0-9][0-9][0-9]|'"
 
+# A control-mode client (Fleet Desktop) is not a terminal viewing a window:
+# with only one attached, the daemon writes the headless C record.
+(sleep 8 | tmux -L "$SOCK" -C attach -t t >/dev/null 2>&1) &
+for _ in $(seq 1 25); do [[ "$(tx list-clients -F '#{client_control_mode}')" == 1 ]] && break; sleep 0.2; done
+t0="$(head -1 "$SNAPF")"; for _ in $(seq 1 30); do [[ "$(head -1 "$SNAPF")" != "$t0" ]] && break; sleep 0.2; done
+check "a control client gets no C record: $(grep '^C ' "$SNAPF" | tr '\n' ' ')" "[[ \"\$(grep '^C ' '$SNAPF')\" == 'C -|t|'* ]]"
+
 kill "$(cat "$XDG_CACHE_HOME/agent-fleet/$SOCK/snapshotd.lock/pid" 2>/dev/null)" 2>/dev/null
 # The dying daemon's cleanup rm's the snapshot — wait for the lock release
 # BEFORE fabricating snapshots, or cleanup deletes them from under the checks.
