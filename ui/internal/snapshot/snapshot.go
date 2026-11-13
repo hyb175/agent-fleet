@@ -39,11 +39,13 @@ type Client struct {
 // Space is one workspace (an S record). Rollup is the most urgent state of
 // its agents, or "none" when it has none. Branch is the git branch of the
 // session's active pane, the directory basename outside git, or
-// "(unreachable)" for a federated host that is down.
+// "(unreachable)" for a federated host that is down. Pin is the label a
+// process gave the workspace with `af pin`, "" when it is not pinned.
 type Space struct {
 	Session string
 	Rollup  string
 	Branch  string
+	Pin     string
 }
 
 // Agent is one agent pane (an A record).
@@ -108,8 +110,8 @@ func Parse(r io.Reader) (*Snapshot, error) {
 			f := fields(body, 3)
 			s.Clients = append(s.Clients, Client{Name: f[0], Session: f[1], Window: f[2]})
 		case 'S':
-			f := fields(body, 3)
-			s.Spaces = append(s.Spaces, Space{Session: f[0], Rollup: f[1], Branch: f[2]})
+			f := fields(body, 4)
+			s.Spaces = append(s.Spaces, Space{Session: f[0], Rollup: f[1], Branch: f[2], Pin: blank(f[3])})
 		case 'A':
 			f := fields(body, 14)
 			a := Agent{

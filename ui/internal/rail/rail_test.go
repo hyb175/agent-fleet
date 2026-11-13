@@ -371,3 +371,21 @@ func TestFilterStillFindsOwnWorkspaceByName(t *testing.T) {
 		t.Fatalf("filtering by the current workspace's name: %d agent rows, want 3", n)
 	}
 }
+
+func TestPinnedWorkspaceLeadsUnderItsLabel(t *testing.T) {
+	v := view(t, "mixed.snapshot", "@2", "webapp", 24)
+	v.Snap.Spaces[2].Pin = "desk" // notes: last in snapshot order
+	if r := v.Rows()[0]; r.Target.ID != "notes" {
+		t.Fatalf("a pinned workspace must lead the list, got %q", r.Target.ID)
+	}
+	out := strings.Split(plain(Render(v)), "\n")
+	if strings.TrimSpace(out[1]) != "· desk" || strings.TrimSpace(out[2]) != "notes" {
+		t.Fatalf("the pin label titles the row, the workspace moves to its subtitle: %q / %q", out[1], out[2])
+	}
+	if !strings.HasPrefix(strings.TrimSpace(out[3]), "┄") || strings.TrimSpace(out[4]) != "✓ api" {
+		t.Fatalf("a rule must end the pinned shelf: %q / %q", out[3], out[4])
+	}
+	if len(out) != 24 {
+		t.Fatalf("the rule replaces the gap line, so the frame still fits: %d lines, want 24", len(out))
+	}
+}

@@ -41,6 +41,9 @@ tmp="$STATE.tmp.$$"
   att="$(tx list-clients -F '#{client_session}' 2>/dev/null | head -1)"
   [[ -n "$att" ]] && printf 'A%s%s\n' "$US" "$att"
 
+  # Pinned workspaces (agent-fleet pin): session / label.
+  tx list-sessions -f '#{@fleet-pin}' -F "N${US}#{session_name}${US}#{@fleet-pin}" 2>/dev/null
+
   # One line per window: name / index / active / exact layout (rail included).
   tx list-windows -a \
     -F "W${US}#{session_name}${US}#{window_index}${US}#{window_active}${US}#{window_layout}${US}#{window_name}" \

@@ -14,7 +14,7 @@ One record per line. The first character is the record type, then one space, the
 | --- | --- | --- |
 | `T` | `<epoch> <interval>` (space-separated) | file; always first |
 | `C` | `<client>\|<session>\|<window_id>` | attached client |
-| `S` | `<session>\|<rollup>\|<branch>` | workspace (tmux session) |
+| `S` | `<session>\|<rollup>\|<branch>\|<pin>` | workspace (tmux session) |
 | `A` | `<session>\|<window_id>\|<window_index>\|<window_name>\|<pane_id>\|<label>\|<state>\|<pane_index>\|<age>\|<intent>\|<iso>\|<diffstat>\|<race>\|<question>` | agent pane |
 
 ### T
@@ -28,6 +28,8 @@ The active view per attached client, so each terminal gets its own rail highligh
 ### S
 
 `rollup` is the most urgent state (see [State rank](#state-rank)) among the session's agents, or `none` when it has no agents. `branch` is the git branch of the session's active pane; outside git it is the directory basename; for a federated host that is down it is `(unreachable)`.
+
+`pin` is the label from the session's `@fleet-pin` option (set by `agent-fleet pin`), `-` when the workspace is not pinned. The rail lists pinned workspaces first. User text, `|` scrubbed to `¦`.
 
 ### A
 

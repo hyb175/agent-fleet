@@ -2,6 +2,7 @@
 # t-persist.sh — layout persistence round-trips exactly.
 #   - sessions / window names / exact split rects / work-pane cwds / one rail
 #     per window survive save -> kill-server -> restore
+#   - a workspace pin (@fleet-pin label) survives the round trip
 #   - restore refuses state saved on a different tmux socket (opt-out via env)
 #   - a 7-pane 200x50 window keeps every pane (session sized from the layout,
 #     splits rebalanced) and the user's @fleet-sidenav-auto opt-out survives
@@ -33,6 +34,7 @@ tx new-window  -d -t beta: -n b2 -c "$WORK/a"
 tx kill-session -t __boot__ 2>/dev/null
 sleep 1
 
+tx set-option -t =beta: @fleet-pin "the desk"
 before="$(snapshot)"
 "$REPO/scripts/persist-save.sh"
 kill_server
@@ -40,6 +42,8 @@ kill_server
 sleep 1
 after="$(snapshot)"
 check "restore rc=0" "[[ $rc -eq 0 ]]"
+check "pin label survives restore" "[[ \"\$(tx show-option -t =beta: -qv @fleet-pin)\" == 'the desk' ]]"
+check "unpinned workspace stays unpinned" "[[ -z \"\$(tx show-option -t =alpha: -qv @fleet-pin)\" ]]"
 check "layout round-trips byte-identical" "[[ \"\$before\" == \"\$after\" ]]"
 [[ "$before" == "$after" ]] || { echo "--- before ---"; echo "$before"; echo "--- after ---"; echo "$after"; }
 

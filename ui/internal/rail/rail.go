@@ -100,6 +100,7 @@ type View struct {
 
 // Rows is the list the cursor moves over, in render order: each workspace,
 // then the agents under it that pass the filters (none while it is folded).
+// Pinned workspaces (af pin) come first, each group in snapshot order.
 // Agents keep snapshot order (the daemon's) within their workspace. An agent
 // whose workspace has no S record trails the list rather than vanish.
 func (v View) Rows() []Row {
@@ -122,7 +123,15 @@ func (v View) Rows() []Row {
 		return Row{Target: Target{Kind: AgentTarget, ID: a.Pane}, Sess: a.Session}
 	}
 	placed := map[string]bool{}
-	for _, sp := range v.Snap.Spaces {
+	spaces := make([]snapshot.Space, 0, len(v.Snap.Spaces))
+	for _, pinned := range []bool{true, false} {
+		for _, sp := range v.Snap.Spaces {
+			if (sp.Pin != "") == pinned {
+				spaces = append(spaces, sp)
+			}
+		}
+	}
+	for _, sp := range spaces {
 		rows = append(rows, Row{Target: Target{Kind: SessionTarget, ID: sp.Session}, Sess: sp.Session})
 		placed[sp.Session] = true
 		for _, a := range v.Snap.Agents { // ponytail: spaces×agents scan, both are tens
@@ -444,11 +453,26 @@ func RenderMap(v View) (string, []Target) {
 	for i := offset; i < end; i++ {
 		r := rows[i]
 		if r.Target.Kind == SessionTarget {
-			if i > offset {
-				line("", none) // a breath between workspace groups
-			}
 			sp := bySess[r.Target.ID]
+			if i > offset {
+				// A breath between workspace groups; a rule where the pinned
+				// ones end, so they read as their own shelf. Same one line
+				// either way, which keeps fits() exact.
+				if prev := bySess[rows[i-1].Sess]; prev.Pin != "" && sp.Pin == "" {
+					line(st.dim.Render(" "+strings.Repeat("┄", w-2)), none)
+				} else {
+					line("", none)
+				}
+			}
 			name, sub := sp.Session, sp.Branch
+			if sp.Pin != "" {
+				// The label is what the plugin calls itself; the workspace
+				// name moves to the subtitle, where the branch would be.
+				name = sp.Pin
+				if sp.Pin != sp.Session {
+					sub = sp.Session
+				}
+			}
 			if v.Folded[sp.Session] {
 				// Folded: the marker's total is the number worth the cells —
 				// and the row's glyph still carries the worst state — so the

@@ -11,7 +11,7 @@
 # readers and ui/internal/snapshot parse live in tests/fixtures/snapshot/.
 #   T <epoch> <interval>
 #   C <client>|<session>|<window_id>                  one per client ("-" headless)
-#   S <session>|<rollup_state>|<branch>               one per workspace
+#   S <session>|<rollup_state>|<branch>|<pin>         one per workspace
 #   A <session>|<window_id>|<window_index>|<window_name>|<pane_id>|<label>|<state>|<pane_index>|<age>|<intent>|<iso>|<diffstat>|<race>|<question>
 
 set -uo pipefail
@@ -381,15 +381,17 @@ build() {
 
   # Per-session dir from the session's active pane (consistent, unlike "first
   # pane seen"), so a stray pane in another cwd can't mislabel the branch.
-  local sess dir br
-  while IFS= read -r sess; do
+  local sess dir br pin
+  while IFS='|' read -r sess pin; do
     [[ -z "$sess" ]] && continue
     dir="$(tx display-message -p -t "$sess" '#{pane_current_path}' 2>/dev/null || echo '')"
     # Non-git workspace: show the dir basename, not the whole path.
     br="$(git_branch "$dir")"; [[ -z "$br" ]] && br="${dir##*/}"
     br="${br//|/¦}"   # display field; '|' is the record delimiter
-    out+="S $sess|${ROLL[$sess]:-none}|$br"$'\n'
-  done < <(tx list-sessions -F '#{session_name}' 2>/dev/null | sort)
+    # Pin label (af pin): user text, scrubbed like the other display fields.
+    pin="${pin//|/¦}"; [[ -n "$pin" ]] || pin="-"
+    out+="S $sess|${ROLL[$sess]:-none}|$br|$pin"$'\n'
+  done < <(tx list-sessions -F '#{session_name}|#{@fleet-pin}' 2>/dev/null | sort)
 
   out+="$agents"
   # Command substitution eats trailing newlines, and a final record without one

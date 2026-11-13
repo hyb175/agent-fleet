@@ -224,6 +224,7 @@ Federation is read-mostly: remote agents' states show up here, but `add`, `kill`
 | `agent-fleet back` | Jump to the previously focused pane (`Prefix Tab`); toggles between two. |
 | `agent-fleet rename-workspace [<old>] <new>` | Rename a workspace; agents named after it follow. |
 | `agent-fleet rename-tab [<session:window>] <new>` | Rename a tab. |
+| `agent-fleet pin <ws> [<label>]` / `unpin <ws>` | Put a workspace on the rail's top shelf, titled `<label>`, above a rule. For tools that own a workspace (desk pins `home`); any process can call it. Survives a reboot restore. |
 | `agent-fleet move [<target>] --to <ws> [--focus]` (alias `mv`) | Move a tab to another workspace. Target: `%pane`, `<ws>:<window>`, `@window-id`, or the current tab. `--focus` follows it (`Prefix M`). |
 | `agent-fleet kill <target> [--wait [s]]` (alias `rm`) | Kill a workspace (`<name>`), window (`<ws>:<window>`), or pane (`%id`). With `--wait`, the target's process trees (pid + start time) and any task container are censused first and polled after the kill: `status=stopped processes=N` only when every one is gone, else `status=unknown alive=…` (exit 4). |
 | `agent-fleet list` (alias `ls`) | List workspaces and windows. |

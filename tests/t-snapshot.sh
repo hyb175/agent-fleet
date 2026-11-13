@@ -5,6 +5,7 @@
 #   - waiting hooked agents carry a trailing age field (status-file mtime)
 #     and the task intent, | scrubbed
 #   - the window's worst agent state lands in @fleet-win-state (tab glyph)
+#   - a pinned workspace's label ends its S record
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -65,6 +66,15 @@ printf 'done\n' > "$PANES/$hp.status"
 touch -d '@'"$(( $(date +%s) - 7200 ))" "$PANES/$hp.status" 2>/dev/null \
   || touch -t "$(date -v-2H '+%Y%m%d%H%M.%S' 2>/dev/null)" "$PANES/$hp.status" 2>/dev/null
 check "done record carries age"        "wait_snap 'claude|done|[0-9]*|7[0-9][0-9][0-9]|'"
+
+# Pins (agent-fleet pin): the label rides at the end of the S record.
+af() { AGENT_FLEET_SOCKET="$SOCK" AGENT_FLEET_ROOT="$REPO" XDG_CACHE_HOME="$XDG_CACHE_HOME" "$REPO/bin/agent-fleet" "$@"; }
+check "unpinned workspace ends in -"   "wait_snap '^S t|.*|-\$'"
+af pin t "my|desk"
+check "pin label lands in S, | scrubbed" "wait_snap '^S t|.*|my¦desk\$'"
+af unpin t
+check "unpin clears it"                "wait_snap '^S t|.*|-\$'"
+check "pin refuses a missing workspace" "! af pin nosuch 2>/dev/null"
 
 kill "$(cat "$XDG_CACHE_HOME/agent-fleet/$SOCK/snapshotd.lock/pid" 2>/dev/null)" 2>/dev/null
 # The dying daemon's cleanup rm's the snapshot — wait for the lock release
