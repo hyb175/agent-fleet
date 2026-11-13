@@ -185,7 +185,11 @@ seconds. Text left in the composer earlier than `--idle` is caught by the
 codex), and refuses when the text after it is not dim. Both CLIs render the
 empty-composer hint dim and typed text plain (proof C2, below); a screen with
 no marker is unknown and the send proceeds, so the receipt hash remains the
-last line of defence (`mismatch`).
+last line of defence (`mismatch`). A pane in a tmux mode (`#{pane_in_mode}`,
+copy mode while someone is scrolled back) is refused as `pane_in_mode`: the
+paste reaches the program but tmux hands the Enter to the mode, which would
+leave the text unsubmitted and end the reader's scrollback (verified on tmux
+3.7c).
 
 Journal `AF_STATE_DIR/deliveries/<op>` (key-value lines, written **before**
 any keystroke): `op pane session pid kind sha chars created turns_at`, then

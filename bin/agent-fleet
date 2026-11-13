@@ -3021,6 +3021,8 @@ consumption receipt. Prints one line of key=value fields:
                a paste would merge with their typing, so retry;
                composer_busy: the prompt box already holds typed text (read
                from the screen; the dim placeholder hint does not count);
+               pane_in_mode: the pane is in copy mode (someone is scrolled
+               back) and tmux would hand the Enter to the mode, so retry;
                no_receipt_channel, stale, remote, no_pane, unknown_op)           exit 1
   conflict     the same --op with different text (payload_conflict) or for a
                different pane (target_conflict); nothing sent                   exit 2
@@ -3227,13 +3229,17 @@ cmd_send() {
   # send-keys/paste, proved), and it equals session_created until a client
   # has touched the session. Text left in the composer longer than --idle ago
   # is still only caught by the receipt hash.
-  local act created
-  read -r act created ppid < <(tx display-message -p -t "$pane" '#{session_activity} #{session_created} #{pane_pid}' 2>/dev/null || echo '0 0 -')
+  local act created mode
+  read -r act created ppid mode < <(tx display-message -p -t "$pane" '#{session_activity} #{session_created} #{pane_pid} #{pane_in_mode}' 2>/dev/null || echo '0 0 - 0')
   af_now
   if [[ "$act" =~ ^[0-9]+$ && "$act" != "$created" ]] && (( AF_NOW - act < idle )); then refuse human_active; fi
   # …and text already sitting in the composer (older than --idle) would too.
   send_composer "$pane" "$kind"
   [[ -z "$SEND_COMPOSER" ]] || refuse composer_busy
+  # A pane in copy mode (someone scrolled back) takes the paste but tmux hands
+  # the Enter to the mode: the text would sit unsubmitted and the reader would
+  # be thrown out of the scrollback (proved on tmux 3.7c, 2026-11-13).
+  [[ "${mode:-0}" == 0 ]] || refuse pane_in_mode
   [[ -f "$f" ]] && send_replay "$f" "$pane" "$sha" "$wait"   # a racer may have claimed it during the gates
 
   # Intent before effect: the journal exists before any keystroke, and it

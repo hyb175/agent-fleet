@@ -156,6 +156,13 @@ check "dim folded into a combined SGR is still the hint (rc=$rc): $out" "[[ $rc 
 out="$(af send "$fg" "over a draft" --op opg --wait 1)"; rc=$?
 check "a draft ending in a marker glyph is still a draft (rc=$rc): $out" "[[ $rc -eq 1 ]] && grep -q 'reason=composer_busy' <<<\"\$out\""
 
+# --- pane_in_mode: a pane someone is scrolled back in takes the paste but not
+# the Enter, so it is refused before anything is typed or journaled.
+fm="$(fixture claude-empty claude)"
+tx copy-mode -t "$fm"
+out="$(af send "$fm" "into scrollback" --op opm --wait 1)"; rc=$?
+check "a pane in copy mode refuses before the paste (rc=$rc): $out" "[[ $rc -eq 1 ]] && grep -q 'reason=pane_in_mode' <<<\"\$out\" && [[ ! -e '$STATE/deliveries/opm' ]] && [[ \"\$(tx display-message -p -t $fm '#{pane_in_mode}')\" == 1 ]]"
+
 # --- busy / waiting: nothing sent. The snapshot (a tick stale) says done;
 # the hook-written status file says working — the fresher file wins.
 printf 'T %s 1\nA ws|@1|1|a|%s|claude|done|1|-|x\n' "$(date +%s)" "$ap" > "$CACHE/fleet.snapshot"
