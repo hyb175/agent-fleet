@@ -723,6 +723,7 @@ func (m *model) reload(force bool) {
 			m.view.Snap = s
 		}
 	}
+	m.view.follow()
 	m.view.Visible = false
 	if m.view.Snap != nil {
 		for _, c := range m.view.Snap.Clients {
@@ -740,6 +741,29 @@ func (m *model) reload(force bool) {
 	}
 	if m.view.Cursor >= 0 {
 		m.view.clamp()
+	}
+}
+
+// follow re-derives the rail's workspace from its window: `af move` carries a
+// tab, rail pane included, to another session under the same window id, so
+// the session the rail was launched with goes stale. A records cover agent
+// windows, C records any window a client is looking at; with neither, the
+// last known session stands.
+func (v *View) follow() {
+	if v.Snap == nil {
+		return
+	}
+	for _, a := range v.Snap.Agents {
+		if a.WindowID == v.Cfg.Window {
+			v.Cfg.Session = a.Session
+			return
+		}
+	}
+	for _, c := range v.Snap.Clients {
+		if c.Window == v.Cfg.Window {
+			v.Cfg.Session = c.Session
+			return
+		}
 	}
 }
 

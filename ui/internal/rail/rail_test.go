@@ -389,3 +389,25 @@ func TestPinnedWorkspaceLeadsUnderItsLabel(t *testing.T) {
 		t.Fatalf("the rule replaces the gap line, so the frame still fits: %d lines, want 24", len(out))
 	}
 }
+
+func TestRailFollowsItsWindowToANewWorkspace(t *testing.T) {
+	// Launched in notes, then `af move` took the tab to webapp: @2 is an
+	// agent window there, so the header highlight must move with it.
+	v := view(t, "mixed.snapshot", "@2", "notes", 0)
+	v.follow()
+	if v.Cfg.Session != "webapp" {
+		t.Fatalf("an agent window's rail follows its A record: session %q, want webapp", v.Cfg.Session)
+	}
+	// An agentless window is found through the client looking at it.
+	v = view(t, "mixed.snapshot", "@77", "notes", 0)
+	v.Snap.Clients = append(v.Snap.Clients, snapshot.Client{Name: "client-2", Session: "api", Window: "@77"})
+	v.follow()
+	if v.Cfg.Session != "api" {
+		t.Fatalf("a viewed window's rail follows its C record: session %q, want api", v.Cfg.Session)
+	}
+	v = view(t, "mixed.snapshot", "@99", "notes", 0)
+	v.follow()
+	if v.Cfg.Session != "notes" {
+		t.Fatalf("an unknown window keeps the last known session, got %q", v.Cfg.Session)
+	}
+}
