@@ -184,3 +184,16 @@ func TestTitleAndAge(t *testing.T) {
 		}
 	}
 }
+
+func TestUsageFields(t *testing.T) {
+	s := load(t, "usage.snapshot")
+	if !s.Agents[0].HasCtx || s.Agents[0].Ctx != 71 {
+		t.Fatalf("ctx: %+v", s.Agents[0])
+	}
+	if s.Agents[1].HasCtx || s.Agents[2].HasCtx {
+		t.Fatalf("a sentinel or a 14-field row reads no ctx")
+	}
+	if s.SpendCents != 4210 || s.SpendSessions != 18 {
+		t.Fatalf("U record: %d cents, %d sessions", s.SpendCents, s.SpendSessions)
+	}
+}

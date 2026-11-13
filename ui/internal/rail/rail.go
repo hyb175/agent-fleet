@@ -158,6 +158,10 @@ func (v View) Rows() []Row {
 // on (age, diffstat, rung) whole instead of truncated.
 func subtitle(a snapshot.Agent) string {
 	sub := a.Label
+	if a.HasCtx {
+		// How full this agent's context window is, next to what it is.
+		sub += fmt.Sprintf(" %d%%", a.Ctx)
+	}
 	attention := a.State == snapshot.StateWait || a.State == snapshot.StateDone
 	if attention && a.HasAge {
 		sub += " · " + snapshot.FormatAge(a.Age)
@@ -436,7 +440,7 @@ func RenderMap(v View) (string, []Target) {
 	total := len(rows)
 	budget := 0
 	if v.Cfg.Height > 0 {
-		budget = v.Cfg.Height - len(lines) - 3
+		budget = v.Cfg.Height - len(lines) - reserve(snap)
 	}
 	offset := v.Offset
 	if offset > total-1 {
@@ -523,14 +527,18 @@ func RenderMap(v View) (string, []Target) {
 	// The footer is pinned to the bottom row, not left to float wherever the
 	// list ended: a 79-row rail holding a 21-row fleet used to put it in the
 	// middle of the pane, reading as one more list entry.
+	tail := reserve(snap) - 2 // footer, plus the spend line when there is one
 	gap := 1
 	if v.Cfg.Height > 0 {
-		if n := v.Cfg.Height - len(lines) - 1; n > gap {
+		if n := v.Cfg.Height - len(lines) - tail; n > gap {
 			gap = n
 		}
 	}
 	for i := 0; i < gap; i++ {
 		line("", none)
+	}
+	if snap.SpendSessions > 0 {
+		line(st.dim.Render(trunc(spend(snap), w)), none)
 	}
 	foot := " prefix+o open · prefix+b hide"
 	if v.Filtering {
@@ -571,7 +579,26 @@ func (v View) budget() int {
 	if v.Snap.Epoch > 0 && v.Snap.Stale(v.Now) {
 		lines++
 	}
-	return v.Cfg.Height - lines - 3
+	return v.Cfg.Height - lines - reserve(v.Snap)
+}
+
+// reserve is the lines kept below the list: the more-line, the gap and the
+// footer, plus the spend line when there is one.
+func reserve(s *snapshot.Snapshot) int {
+	if s != nil && s.SpendSessions > 0 {
+		return 4
+	}
+	return 3
+}
+
+// spend is the bottom line's aggregate: what claude cost today, fleet-wide.
+// Per-agent dollars are left off the rows on purpose; this is the one place.
+func spend(s *snapshot.Snapshot) string {
+	n := "sessions"
+	if s.SpendSessions == 1 {
+		n = "session"
+	}
+	return fmt.Sprintf(" today $%d.%02d · %d %s", s.SpendCents/100, s.SpendCents%100, s.SpendSessions, n)
 }
 
 // fits returns the end of the window of rows starting at offset that fits in

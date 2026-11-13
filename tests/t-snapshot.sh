@@ -6,6 +6,7 @@
 #     and the task intent, | scrubbed
 #   - the window's worst agent state lands in @fleet-win-state (tab glyph)
 #   - a pinned workspace's label ends its S record
+#   - usage-tap's context % ends the A record; today's spend is a U record
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -58,7 +59,9 @@ printf 'wait\n' > "$PANES/$hp.status"
 touch -d '@'"$(( $(date +%s) - 240 ))" "$PANES/$hp.status" 2>/dev/null \
   || touch -t "$(date -v-4M '+%Y%m%d%H%M.%S' 2>/dev/null)" "$PANES/$hp.status" 2>/dev/null
 check "wait record carries age"        "wait_snap 'claude|wait|[0-9]*|2[0-9][0-9]|'"
-check "record carries intent, | scrubbed" "wait_snap '|fix the auth¦bug|-|-|-|-\$'"
+check "record carries intent, | scrubbed" "wait_snap '|fix the auth¦bug|-|-|-|-|-\$'"
+printf '64\n' > "$PANES/$hp.ctx"
+check "context % from usage-tap rides last" "wait_snap '|fix the auth¦bug|-|-|-|-|64\$'"
 check "tab glyph: wait wins -> ◆"      "wait_opt ◆"
 
 # Done state carries age too (same mtime source).
@@ -75,6 +78,11 @@ check "pin label lands in S, | scrubbed" "wait_snap '^S t|.*|my¦desk\$'"
 af unpin t
 check "unpin clears it"                "wait_snap '^S t|.*|-\$'"
 check "pin refuses a missing workspace" "! af pin nosuch 2>/dev/null"
+
+# Spend ledger (usage-tap.sh writes it): summed into one U record.
+led="$XDG_STATE_HOME/agent-fleet/$SOCK/usage/$(date +%F)"; mkdir -p "$led"
+printf '1250\n' > "$led/sess-a"; printf '75\n' > "$led/sess-b"
+check "today's spend sums into U"      "wait_snap '^U 1325|2\$'"
 
 kill "$(cat "$XDG_CACHE_HOME/agent-fleet/$SOCK/snapshotd.lock/pid" 2>/dev/null)" 2>/dev/null
 # The dying daemon's cleanup rm's the snapshot — wait for the lock release

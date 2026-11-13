@@ -411,3 +411,20 @@ func TestRailFollowsItsWindowToANewWorkspace(t *testing.T) {
 		t.Fatalf("an unknown window keeps the last known session, got %q", v.Cfg.Session)
 	}
 }
+
+func TestContextOnRowsAndSpendAtTheBottom(t *testing.T) {
+	v := view(t, "usage.snapshot", "@5", "api", 20)
+	out := strings.Split(plain(Render(v)), "\n")
+	if len(out) != 20 {
+		t.Fatalf("the spend line is budgeted, the frame still fits: %d lines, want 20", len(out))
+	}
+	if got := strings.Trim(out[4], " ▎│"); !strings.HasPrefix(got, "claude 71%") {
+		t.Fatalf("context %% rides next to the agent kind: %q", got)
+	}
+	if got := strings.TrimSpace(out[len(out)-2]); got != "today $42.10 · 18 sessions" {
+		t.Fatalf("spend sits above the footer: %q", got)
+	}
+	if strings.Contains(strings.Join(out[:len(out)-2], "\n"), "$") {
+		t.Fatalf("no dollars on the rows")
+	}
+}

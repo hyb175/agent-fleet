@@ -4,13 +4,16 @@
 # REGENERATES a purged sandbox overlay from the task record rather than
 # silently relaunching a sandbox-rung task unsandboxed. Sourced, not executed.
 
-# The hooks JSON block — one source of truth. The sandbox overlay is a
+# The hooks JSON block (plus the statusLine tap) — one source of truth. The sandbox overlay is a
 # superset of the hooks overlay so a single --settings flag carries both;
 # emitting this from one place keeps the two from silently diverging when a
 # hook is added (it happened for codex support).
 _overlay_hooks_block() {  # <hook-script> <socket>
   local hook="$1" sock="$2"
+  # statusLine: usage-tap.sh records context % and spend for the rail, then
+  # runs the user's own statusLine command, so claude's footer is unchanged.
   cat <<JSON
+  "statusLine": { "type": "command", "command": "'${hook%/*}/usage-tap.sh' $sock" },
   "hooks": {
     "SessionStart":     [ { "hooks": [ { "type": "command", "command": "'$hook' start $sock claude" } ] } ],
     "UserPromptSubmit": [ { "hooks": [ { "type": "command", "command": "'$hook' working $sock claude" } ] } ],

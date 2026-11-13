@@ -50,7 +50,7 @@ check "snapshot carries the question" \
   "awk -F'|' -v p='$P' '/^A /{if (\$5==p && \$14==\"second thoughts?\") ok=1} END{exit !ok}' '$CACHE/fleet.snapshot'"
 TMUX='' TMUX_PANE="$P" af ask-human "pipes | in | questions" >/dev/null
 poll_until 10 "grep -q 'pipes ¦ in ¦ questions' '$CACHE/fleet.snapshot'"
-check "| scrubbed in the snapshot field" "grep -q '|pipes ¦ in ¦ questions\$' '$CACHE/fleet.snapshot'"
+check "| scrubbed in the snapshot field" "grep -q '|pipes ¦ in ¦ questions|' '$CACHE/fleet.snapshot'"
 
 # --- the hook lifecycle around the ask ---------------------------------------
 # The asking turn ENDS right after the post: Stop (done) must not bury the

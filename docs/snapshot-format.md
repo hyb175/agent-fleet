@@ -15,7 +15,8 @@ One record per line. The first character is the record type, then one space, the
 | `T` | `<epoch> <interval>` (space-separated) | file; always first |
 | `C` | `<client>\|<session>\|<window_id>` | attached client |
 | `S` | `<session>\|<rollup>\|<branch>\|<pin>` | workspace (tmux session) |
-| `A` | `<session>\|<window_id>\|<window_index>\|<window_name>\|<pane_id>\|<label>\|<state>\|<pane_index>\|<age>\|<intent>\|<iso>\|<diffstat>\|<race>\|<question>` | agent pane |
+| `A` | `<session>\|<window_id>\|<window_index>\|<window_name>\|<pane_id>\|<label>\|<state>\|<pane_index>\|<age>\|<intent>\|<iso>\|<diffstat>\|<race>\|<question>\|<ctx>` | agent pane |
+| `U` | `<cents>\|<sessions>` | file, when any claude session spent today |
 
 ### T
 
@@ -30,6 +31,10 @@ The active view per attached client, so each terminal gets its own rail highligh
 `rollup` is the most urgent state (see [State rank](#state-rank)) among the session's agents, or `none` when it has no agents. `branch` is the git branch of the session's active pane; outside git it is the directory basename; for a federated host that is down it is `(unreachable)`.
 
 `pin` is the label from the session's `@fleet-pin` option (set by `agent-fleet pin`), `-` when the workspace is not pinned. The rail lists pinned workspaces first. User text, `|` scrubbed to `¦`.
+
+### U
+
+Claude spend today (local day), summed over every session's ledger file that `scripts/usage-tap.sh` keeps under `$AF_STATE_DIR/usage/<YYYY-MM-DD>/`: `cents` in US cents, `sessions` how many sessions it sums. It is Claude Code's own `cost.total_cost_usd`, which is computed at API list price. Absent when nothing was spent today.
 
 ### A
 
@@ -49,6 +54,7 @@ The active view per attached client, so each terminal gets its own rail highligh
 | `diffstat` | `+A-D` recorded at the last attention transition | `-` |
 | `race` | `k/N` when the task is attempt k of an N-way race (`task race`) | `-` |
 | `question` | the agent-pushed question (`ask-human`), wait rows only; user text, `\|` scrubbed to `¦` | `-` |
+| `ctx` | context window used, integer percent, from claude's status line (`scripts/usage-tap.sh`) | `-` for non-claude agents and before the first refresh |
 
 ---
 
