@@ -164,6 +164,22 @@ func TestFilterRanksAPrefixMatchAboveScatteredOnesDespiteALongTail(t *testing.T)
 	}
 }
 
+func TestFilterRanksTheQueryAsTypedAboveItsLettersApart(t *testing.T) {
+	// fuzzy lands the last query byte after a separator far down the intent,
+	// so shland-24 ("4" … "SHLAND-24") used to lead a search for "42".
+	items := []Item{
+		{Key: "24", Search: "shland-24 shland:4 · /implement SHLAND-24 https://example.test/browse/SHLAND-24"},
+		{Key: "42", Search: "shland-42 shland:5 · /implement SHLAND-42 " + strings.Repeat("a long prompt ", 30) + "see page-2"},
+	}
+	got := Filter(items, "42")
+	if len(got) != 2 || got[0].Key != "42" {
+		t.Fatalf("the row holding the query as typed must lead: %v", keys(got))
+	}
+	if m := got[0].Match; len(m) != 2 || m[0] != 7 || m[1] != 8 {
+		t.Fatalf("the accent sits on the adjacent hit in the title, got %v", m)
+	}
+}
+
 func TestFilterIsFuzzyAndKeepsOrderWhenEmpty(t *testing.T) {
 	items := FleetItems(load(t, "mixed.snapshot"))
 	if got := Filter(items, ""); len(got) != len(items) || got[0].Key != items[0].Key {

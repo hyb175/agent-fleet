@@ -314,10 +314,39 @@ func Filter(items []Item, query string) []Item {
 	// trailing a long intent (the raw prompt) sank below scattered matches in
 	// short rows even with the query right at its start. Only the bytes up to
 	// the last match count; ties keep attention order.
-	score := func(m fuzzy.Match) int {
-		return m.Score + len(m.Str) - (m.MatchedIndexes[len(m.MatchedIndexes)-1] + 1)
+	scores := make(map[int]int, len(matches))
+	for _, m := range matches {
+		scores[m.Index] = m.Score + len(m.Str) - (m.MatchedIndexes[len(m.MatchedIndexes)-1] + 1)
+	}
+	score := func(m fuzzy.Match) int { return scores[m.Index] }
+	// The query typed as-is somewhere in the row outranks any scattered match,
+	// earliest first (the title leads Search). fuzzy alone puts the last query
+	// byte wherever a separator precedes it, even far down the intent, so "42"
+	// ranked shland-24 ("4" … "-2") above shland-42.
+	q := strings.ToLower(query)
+	whole := make(map[int]int, len(matches))
+	for i := range matches {
+		m := &matches[i]
+		at := -1
+		if low := strings.ToLower(m.Str); len(low) == len(m.Str) { // byte offsets must survive the fold
+			at = strings.Index(low, q)
+		}
+		whole[m.Index] = at
+		if at >= 0 {
+			m.MatchedIndexes = m.MatchedIndexes[:0]
+			for k := 0; k < len(q); k++ {
+				m.MatchedIndexes = append(m.MatchedIndexes, at+k)
+			}
+		}
 	}
 	sort.SliceStable(matches, func(i, j int) bool {
+		wi, wj := whole[matches[i].Index], whole[matches[j].Index]
+		if (wi >= 0) != (wj >= 0) {
+			return wi >= 0
+		}
+		if wi != wj {
+			return wi < wj
+		}
 		if si, sj := score(matches[i]), score(matches[j]); si != sj {
 			return si > sj
 		}
