@@ -100,6 +100,7 @@ type View struct {
 
 // Rows is the list the cursor moves over, in render order: each workspace,
 // then the agents under it that pass the filters (none while it is folded).
+// Pinned workspaces (af pin) come first, each group in snapshot order.
 // Agents keep snapshot order (the daemon's) within their workspace. An agent
 // whose workspace has no S record trails the list rather than vanish.
 func (v View) Rows() []Row {
@@ -122,7 +123,15 @@ func (v View) Rows() []Row {
 		return Row{Target: Target{Kind: AgentTarget, ID: a.Pane}, Sess: a.Session}
 	}
 	placed := map[string]bool{}
-	for _, sp := range v.Snap.Spaces {
+	spaces := make([]snapshot.Space, 0, len(v.Snap.Spaces))
+	for _, pinned := range []bool{true, false} {
+		for _, sp := range v.Snap.Spaces {
+			if (sp.Pin != "") == pinned {
+				spaces = append(spaces, sp)
+			}
+		}
+	}
+	for _, sp := range spaces {
 		rows = append(rows, Row{Target: Target{Kind: SessionTarget, ID: sp.Session}, Sess: sp.Session})
 		placed[sp.Session] = true
 		for _, a := range v.Snap.Agents { // ponytail: spaces×agents scan, both are tens
@@ -149,6 +158,10 @@ func (v View) Rows() []Row {
 // on (age, diffstat, rung) whole instead of truncated.
 func subtitle(a snapshot.Agent) string {
 	sub := a.Label
+	if a.HasCtx {
+		// How full this agent's context window is, next to what it is.
+		sub += fmt.Sprintf(" %d%%", a.Ctx)
+	}
 	attention := a.State == snapshot.StateWait || a.State == snapshot.StateDone
 	if attention && a.HasAge {
 		sub += " · " + snapshot.FormatAge(a.Age)
@@ -427,7 +440,7 @@ func RenderMap(v View) (string, []Target) {
 	total := len(rows)
 	budget := 0
 	if v.Cfg.Height > 0 {
-		budget = v.Cfg.Height - len(lines) - 3
+		budget = v.Cfg.Height - len(lines) - reserve(snap)
 	}
 	offset := v.Offset
 	if offset > total-1 {
@@ -444,11 +457,26 @@ func RenderMap(v View) (string, []Target) {
 	for i := offset; i < end; i++ {
 		r := rows[i]
 		if r.Target.Kind == SessionTarget {
-			if i > offset {
-				line("", none) // a breath between workspace groups
-			}
 			sp := bySess[r.Target.ID]
+			if i > offset {
+				// A breath between workspace groups; a rule where the pinned
+				// ones end, so they read as their own shelf. Same one line
+				// either way, which keeps fits() exact.
+				if prev := bySess[rows[i-1].Sess]; prev.Pin != "" && sp.Pin == "" {
+					line(st.dim.Render(" "+strings.Repeat("┄", w-2)), none)
+				} else {
+					line("", none)
+				}
+			}
 			name, sub := sp.Session, sp.Branch
+			if sp.Pin != "" {
+				// The label is what the plugin calls itself; the workspace
+				// name moves to the subtitle, where the branch would be.
+				name = sp.Pin
+				if sp.Pin != sp.Session {
+					sub = sp.Session
+				}
+			}
 			if v.Folded[sp.Session] {
 				// Folded: the marker's total is the number worth the cells —
 				// and the row's glyph still carries the worst state — so the
@@ -499,14 +527,18 @@ func RenderMap(v View) (string, []Target) {
 	// The footer is pinned to the bottom row, not left to float wherever the
 	// list ended: a 79-row rail holding a 21-row fleet used to put it in the
 	// middle of the pane, reading as one more list entry.
+	tail := reserve(snap) - 2 // footer, plus the spend line when there is one
 	gap := 1
 	if v.Cfg.Height > 0 {
-		if n := v.Cfg.Height - len(lines) - 1; n > gap {
+		if n := v.Cfg.Height - len(lines) - tail; n > gap {
 			gap = n
 		}
 	}
 	for i := 0; i < gap; i++ {
 		line("", none)
+	}
+	if snap.SpendSessions > 0 {
+		line(st.dim.Render(trunc(spend(snap), w)), none)
 	}
 	foot := " prefix+o open · prefix+b hide"
 	if v.Filtering {
@@ -547,7 +579,26 @@ func (v View) budget() int {
 	if v.Snap.Epoch > 0 && v.Snap.Stale(v.Now) {
 		lines++
 	}
-	return v.Cfg.Height - lines - 3
+	return v.Cfg.Height - lines - reserve(v.Snap)
+}
+
+// reserve is the lines kept below the list: the more-line, the gap and the
+// footer, plus the spend line when there is one.
+func reserve(s *snapshot.Snapshot) int {
+	if s != nil && s.SpendSessions > 0 {
+		return 4
+	}
+	return 3
+}
+
+// spend is the bottom line's aggregate: what claude cost today, fleet-wide.
+// Per-agent dollars are left off the rows on purpose; this is the one place.
+func spend(s *snapshot.Snapshot) string {
+	n := "sessions"
+	if s.SpendSessions == 1 {
+		n = "session"
+	}
+	return fmt.Sprintf(" today $%d.%02d · %d %s", s.SpendCents/100, s.SpendCents%100, s.SpendSessions, n)
 }
 
 // fits returns the end of the window of rows starting at offset that fits in
@@ -699,6 +750,7 @@ func (m *model) reload(force bool) {
 			m.view.Snap = s
 		}
 	}
+	m.view.follow()
 	m.view.Visible = false
 	if m.view.Snap != nil {
 		for _, c := range m.view.Snap.Clients {
@@ -716,6 +768,29 @@ func (m *model) reload(force bool) {
 	}
 	if m.view.Cursor >= 0 {
 		m.view.clamp()
+	}
+}
+
+// follow re-derives the rail's workspace from its window: `af move` carries a
+// tab, rail pane included, to another session under the same window id, so
+// the session the rail was launched with goes stale. A records cover agent
+// windows, C records any window a client is looking at; with neither, the
+// last known session stands.
+func (v *View) follow() {
+	if v.Snap == nil {
+		return
+	}
+	for _, a := range v.Snap.Agents {
+		if a.WindowID == v.Cfg.Window {
+			v.Cfg.Session = a.Session
+			return
+		}
+	}
+	for _, c := range v.Snap.Clients {
+		if c.Window == v.Cfg.Window {
+			v.Cfg.Session = c.Session
+			return
+		}
 	}
 }
 

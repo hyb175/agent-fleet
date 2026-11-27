@@ -1046,6 +1046,22 @@ cmd_rename_workspace() {
   echo "workspace '$old' → '$new'"
 }
 
+# pin <workspace> [<label>] / unpin <workspace> — the plugin hook for tools
+# that own a workspace (desk's `home`): the rail lists pinned workspaces first,
+# titled by the label (default: the workspace name). A session option, so it
+# dies with the session; persist-save carries it across a reboot.
+cmd_pin() {
+  local ws="${1:-}" label="${2:-${1:-}}"
+  [[ -n "$ws" ]] || { echo "usage: agent-fleet pin <workspace> [<label>]" >&2; exit 2; }
+  tx has-session -t "=$ws" 2>/dev/null || { echo "error: no workspace '$ws'" >&2; exit 1; }
+  tx set-option -t "=$ws:" @fleet-pin "${label//[$'\n\r\t']/ }"
+}
+cmd_unpin() {
+  [[ -n "${1:-}" ]] || { echo "usage: agent-fleet unpin <workspace>" >&2; exit 2; }
+  tx has-session -t "=$1" 2>/dev/null || { echo "error: no workspace '$1'" >&2; exit 1; }
+  tx set-option -t "=$1:" -u @fleet-pin
+}
+
 # rename-tab [<target>] <new> — rename a tab (tmux window). Spaces allowed.
 # With one arg, renames the current tab (run from inside the fleet).
 # task_set_intent <tid> <text> — rewrite the record's intent line in place.
@@ -3867,6 +3883,8 @@ Verbs:
   agent-fleet hooks-file           Print (and regenerate) the claude status-hooks overlay path.
   agent-fleet rename-workspace [<old>] <new>   Rename a workspace (session).
   agent-fleet rename-tab [<target>] <new>      Rename a tab (window).
+  agent-fleet pin <ws> [<label>] / unpin <ws>  Put a workspace on the rail's top shelf, titled
+                                   <label> — for tools that own one (desk pins 'home').
   agent-fleet move [<target>] --to <ws> [--focus]
                                    Move a tab to another workspace. Target: %pane, <ws>:<win>,
                                    @window-id, or the current tab. --focus follows it there.
@@ -3943,6 +3961,8 @@ main() {
     back)       cmd_back "$@" ;;
     rename-workspace|rename-ws) cmd_rename_workspace "$@" ;;
     rename-tab|rename-window)   cmd_rename_tab "$@" ;;
+    pin)        cmd_pin "$@" ;;
+    unpin)      cmd_unpin "$@" ;;
     move|mv)    cmd_move "$@" ;;
     kill|rm)    cmd_kill "$@" ;;
     list|ls)    cmd_list "$@" ;;

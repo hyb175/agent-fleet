@@ -1,0 +1,6 @@
+T 1789500000 1
+S api|working|main
+A api|@5|1|auth|%9|claude|working|1|-|migrate the auth table|wt|-|-|-|71
+A api|@6|2|docs|%10|codex|idle|1|-|-|-|-|-|-|-
+A api|@7|3|old|%11|claude|idle|1|-|-|-|-|-|-
+U 4210|18

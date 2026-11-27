@@ -117,11 +117,12 @@ trap 'rm -rf "$RLOCK" 2>/dev/null; exit 129' INT TERM HUP
 # --- parse the state file ---------------------------------------------------
 declare -A WLAYOUT WNAME WACTIVE   # key: session US widx
 declare -A PANES                   # key: session US widx -> "pidx US rail US cwd\n"...
-declare -A SEEN
+declare -A SEEN PIN
 sess_order=(); attached=""
 while IFS="$US" read -r kind f2 f3 f4 f5 f6 f7 f8 f9 f10 _; do
   case "$kind" in
     A) attached="$f2" ;;
+    N) PIN["$f2"]="$f3" ;;
     W) WLAYOUT["$f2$US$f3"]="$f5"; WNAME["$f2$US$f3"]="$f6"; WACTIVE["$f2$US$f3"]="$f4"
        [[ -z "${SEEN[$f2]:-}" ]] && { SEEN[$f2]=1; sess_order+=("$f2"); } ;;
     # pidx, sidenav, session, cwd, agent kind, task id (f9/f10 empty in older
@@ -399,6 +400,10 @@ for s in "${sess_order[@]}"; do
     [[ "$wact" == "1" ]] && active_win="$win_id"
   done
   [[ -n "$active_win" ]] && tx select-window -t "$active_win" 2>/dev/null || true
+done
+
+for s in "${!PIN[@]}"; do
+  tx set-option -t "=$s:" @fleet-pin "${PIN[$s]}" 2>/dev/null || true
 done
 
 # restored split windows need their active-pane indicators tuned

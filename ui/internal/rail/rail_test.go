@@ -371,3 +371,60 @@ func TestFilterStillFindsOwnWorkspaceByName(t *testing.T) {
 		t.Fatalf("filtering by the current workspace's name: %d agent rows, want 3", n)
 	}
 }
+
+func TestPinnedWorkspaceLeadsUnderItsLabel(t *testing.T) {
+	v := view(t, "mixed.snapshot", "@2", "webapp", 24)
+	v.Snap.Spaces[2].Pin = "desk" // notes: last in snapshot order
+	if r := v.Rows()[0]; r.Target.ID != "notes" {
+		t.Fatalf("a pinned workspace must lead the list, got %q", r.Target.ID)
+	}
+	out := strings.Split(plain(Render(v)), "\n")
+	if strings.TrimSpace(out[1]) != "· desk" || strings.TrimSpace(out[2]) != "notes" {
+		t.Fatalf("the pin label titles the row, the workspace moves to its subtitle: %q / %q", out[1], out[2])
+	}
+	if !strings.HasPrefix(strings.TrimSpace(out[3]), "┄") || strings.TrimSpace(out[4]) != "✓ api" {
+		t.Fatalf("a rule must end the pinned shelf: %q / %q", out[3], out[4])
+	}
+	if len(out) != 24 {
+		t.Fatalf("the rule replaces the gap line, so the frame still fits: %d lines, want 24", len(out))
+	}
+}
+
+func TestRailFollowsItsWindowToANewWorkspace(t *testing.T) {
+	// Launched in notes, then `af move` took the tab to webapp: @2 is an
+	// agent window there, so the header highlight must move with it.
+	v := view(t, "mixed.snapshot", "@2", "notes", 0)
+	v.follow()
+	if v.Cfg.Session != "webapp" {
+		t.Fatalf("an agent window's rail follows its A record: session %q, want webapp", v.Cfg.Session)
+	}
+	// An agentless window is found through the client looking at it.
+	v = view(t, "mixed.snapshot", "@77", "notes", 0)
+	v.Snap.Clients = append(v.Snap.Clients, snapshot.Client{Name: "client-2", Session: "api", Window: "@77"})
+	v.follow()
+	if v.Cfg.Session != "api" {
+		t.Fatalf("a viewed window's rail follows its C record: session %q, want api", v.Cfg.Session)
+	}
+	v = view(t, "mixed.snapshot", "@99", "notes", 0)
+	v.follow()
+	if v.Cfg.Session != "notes" {
+		t.Fatalf("an unknown window keeps the last known session, got %q", v.Cfg.Session)
+	}
+}
+
+func TestContextOnRowsAndSpendAtTheBottom(t *testing.T) {
+	v := view(t, "usage.snapshot", "@5", "api", 20)
+	out := strings.Split(plain(Render(v)), "\n")
+	if len(out) != 20 {
+		t.Fatalf("the spend line is budgeted, the frame still fits: %d lines, want 20", len(out))
+	}
+	if got := strings.Trim(out[4], " ▎│"); !strings.HasPrefix(got, "claude 71%") {
+		t.Fatalf("context %% rides next to the agent kind: %q", got)
+	}
+	if got := strings.TrimSpace(out[len(out)-2]); got != "today $42.10 · 18 sessions" {
+		t.Fatalf("spend sits above the footer: %q", got)
+	}
+	if strings.Contains(strings.Join(out[:len(out)-2], "\n"), "$") {
+		t.Fatalf("no dollars on the rows")
+	}
+}

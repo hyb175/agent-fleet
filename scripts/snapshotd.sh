@@ -11,8 +11,9 @@
 # readers and ui/internal/snapshot parse live in tests/fixtures/snapshot/.
 #   T <epoch> <interval>
 #   C <client>|<session>|<window_id>                  one per client ("-" headless)
-#   S <session>|<rollup_state>|<branch>               one per workspace
-#   A <session>|<window_id>|<window_index>|<window_name>|<pane_id>|<label>|<state>|<pane_index>|<age>|<intent>|<iso>|<diffstat>|<race>|<question>
+#   S <session>|<rollup_state>|<branch>|<pin>         one per workspace
+#   A <session>|<window_id>|<window_index>|<window_name>|<pane_id>|<label>|<state>|<pane_index>|<age>|<intent>|<iso>|<diffstat>|<race>|<question>|<ctx>
+#   U <cents_today>|<sessions_today>                  claude spend, from usage-tap.sh
 
 set -uo pipefail
 
@@ -217,7 +218,7 @@ build() {
     2>/dev/null)"
 
   declare -A BEST ROLL
-  local agents="" wid wn widx pane cmd tty kind sid label st r pidx age m intent iso ds race qq tid trec fsess fsid
+  local agents="" wid wn widx pane cmd tty kind sid label st r pidx age m intent iso ds race qq tid trec fsess fsid ctx
   local -A W_RAIL_TTY=() W_ANY_TTY=() W_BEST=() W_STATE=()
   local -A TAB_BEST=() TAB_STATE=()
   while IFS='|' read -r s wid wn widx pane cmd tty kind sid _ pidx fsess _; do
@@ -330,7 +331,12 @@ build() {
     # ("name.2"), show wait/done duration, and title rows by what the agent is
     # FOR; readers of older short rows parse the missing fields as empty
     # (fields grow at the END — CONTRIBUTING).
-    agents+="A $s|$wid|$widx|$wn|$pane|$label|$st|$pidx|$age|$intent|$iso|$ds|$race|$qq"$'\n'
+    # Context window used (%), written by usage-tap.sh on claude's status
+    # line refresh. Builtin read, format-checked like ds.
+    ctx="-"
+    { read -r ctx < "$AF_CACHE/$pane.ctx"; } 2>/dev/null
+    [[ "$ctx" =~ ^[0-9]+$ ]] || ctx="-"
+    agents+="A $s|$wid|$widx|$wn|$pane|$label|$st|$pidx|$age|$intent|$iso|$ds|$race|$qq|$ctx"$'\n'
     r="$(state_rank "$st")"
     if [[ -z "${BEST[$s]:-}" ]] || (( r < BEST[$s] )); then BEST[$s]="$r"; ROLL[$s]="$st"; fi
     # Most-urgent agent state per active window drives that window's bar.
@@ -383,17 +389,30 @@ build() {
 
   # Per-session dir from the session's active pane (consistent, unlike "first
   # pane seen"), so a stray pane in another cwd can't mislabel the branch.
-  local sess dir br
-  while IFS= read -r sess; do
+  local sess dir br pin
+  while IFS='|' read -r sess pin; do
     [[ -z "$sess" ]] && continue
     dir="$(tx display-message -p -t "$sess" '#{pane_current_path}' 2>/dev/null || echo '')"
     # Non-git workspace: show the dir basename, not the whole path.
     br="$(git_branch "$dir")"; [[ -z "$br" ]] && br="${dir##*/}"
     br="${br//|/¦}"   # display field; '|' is the record delimiter
-    out+="S $sess|${ROLL[$sess]:-none}|$br"$'\n'
-  done < <(tx list-sessions -F '#{session_name}' 2>/dev/null | sort)
+    # Pin label (af pin): user text, scrubbed like the other display fields.
+    pin="${pin//|/¦}"; [[ -n "$pin" ]] || pin="-"
+    out+="S $sess|${ROLL[$sess]:-none}|$br|$pin"$'\n'
+  done < <(tx list-sessions -F '#{session_name}|#{@fleet-pin}' 2>/dev/null | sort)
 
   out+="$agents"
+  # Today's spend: usage-tap.sh keeps one cents file per claude session per
+  # day. Builtin glob + reads; tens of files.
+  local day f c cents=0 nsess=0
+  printf -v day '%(%F)T' -1
+  for f in "$AF_STATE_DIR/usage/$day/"*; do
+    [[ -f "$f" ]] || continue
+    c=""; { read -r c < "$f"; } 2>/dev/null
+    [[ "$c" =~ ^[0-9]+$ ]] || continue
+    cents=$(( cents + c )); nsess=$(( nsess + 1 ))
+  done
+  (( nsess )) && out+="U $cents|$nsess"$'\n'
   # Command substitution eats trailing newlines, and a final record without one
   # is silently dropped by every consumer's `while read` loop — so re-add it.
   # Empty (no hosts configured) leaves `out` untouched.

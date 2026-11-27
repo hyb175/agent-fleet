@@ -39,11 +39,13 @@ type Client struct {
 // Space is one workspace (an S record). Rollup is the most urgent state of
 // its agents, or "none" when it has none. Branch is the git branch of the
 // session's active pane, the directory basename outside git, or
-// "(unreachable)" for a federated host that is down.
+// "(unreachable)" for a federated host that is down. Pin is the label a
+// process gave the workspace with `af pin`, "" when it is not pinned.
 type Space struct {
 	Session string
 	Rollup  string
 	Branch  string
+	Pin     string
 }
 
 // Agent is one agent pane (an A record).
@@ -63,6 +65,8 @@ type Agent struct {
 	Diffstat    string // +A-D from the last attention transition, "" when none
 	Race        string // "k/N" when the task is one attempt of a race, "" otherwise
 	Question    string // agent-pushed question (ask-human), wait rows only, "" when none
+	Ctx         int    // context window used, percent; valid only when HasCtx
+	HasCtx      bool   // false for non-claude agents and before claude's first status line
 	Index       int    // arrival order in the file, the stable sort tail
 }
 
@@ -73,6 +77,10 @@ type Snapshot struct {
 	Clients  []Client
 	Spaces   []Space
 	Agents   []Agent
+	// U record: claude spend today across sessions (usage-tap.sh), and how
+	// many sessions it sums. Zero when the daemon wrote no U record.
+	SpendCents    int
+	SpendSessions int
 }
 
 // Parse reads a snapshot. Unknown record types and blank lines are skipped;
@@ -107,11 +115,15 @@ func Parse(r io.Reader) (*Snapshot, error) {
 		case 'C':
 			f := fields(body, 3)
 			s.Clients = append(s.Clients, Client{Name: f[0], Session: f[1], Window: f[2]})
+		case 'U':
+			f := fields(body, 2)
+			s.SpendCents, _ = strconv.Atoi(f[0])
+			s.SpendSessions, _ = strconv.Atoi(f[1])
 		case 'S':
-			f := fields(body, 3)
-			s.Spaces = append(s.Spaces, Space{Session: f[0], Rollup: f[1], Branch: f[2]})
+			f := fields(body, 4)
+			s.Spaces = append(s.Spaces, Space{Session: f[0], Rollup: f[1], Branch: f[2], Pin: blank(f[3])})
 		case 'A':
-			f := fields(body, 14)
+			f := fields(body, 15)
 			a := Agent{
 				Session: f[0], WindowID: f[1], WindowIndex: f[2], WindowName: f[3],
 				Pane: f[4], Label: f[5], State: f[6], PaneIndex: f[7],
@@ -121,6 +133,9 @@ func Parse(r io.Reader) (*Snapshot, error) {
 			}
 			if age, err := strconv.Atoi(f[8]); err == nil && age >= 0 {
 				a.Age, a.HasAge = age, true
+			}
+			if ctx, err := strconv.Atoi(f[14]); err == nil && ctx >= 0 {
+				a.Ctx, a.HasCtx = ctx, true
 			}
 			s.Agents = append(s.Agents, a)
 		}

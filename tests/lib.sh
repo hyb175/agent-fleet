@@ -24,8 +24,9 @@ XDG_STATE_HOME="$(cd "$(mktemp -d)" && pwd -P)"; export XDG_STATE_HOME
 # A pane of an older fleet may still carry AGENT_FLEET_THEME (it used to be
 # exported into every pane's env); unset it so the suite resolves the default.
 # Same for the escalation override: the inbox '!' marker tests assume the
-# shipped default.
-unset AGENT_FLEET_THEME AGENT_FLEET_NOTIFY_ESCALATE
+# shipped default. And the login shell every live fleet pane carries: it
+# outranks SHELL in pane-shell.sh, so the shim tests' fake shells would lose.
+unset AGENT_FLEET_THEME AGENT_FLEET_NOTIFY_ESCALATE AGENT_FLEET_LOGIN_SHELL
 # Restore relaunches are staggered for real machines; tests want speed.
 export AGENT_FLEET_RESTORE_STAGGER=0
 # Pin the default-shell for test servers: window commands run under it, and a
