@@ -5,7 +5,8 @@ live terminal, the attention queue, and the event stream, arranged in views the
 user builds and edits in place. It is a client of the fleet, not a second fleet.
 State, guards and lifecycle stay in `agent-fleet`; the app renders them.
 
-Status: design, 2026-11-04. Nothing here is built yet. The proofs marked
+Status: design, 2026-11-04; first light 2026-11-05 (P7: `desktop/` opens one
+read-only tile over a live pane on macOS and Linux). The proofs marked
 **done** were run on tmux 3.6a (Linux) while writing this document. The UI is
 native GPUI from the first milestone (D1); an earlier draft used a Tauri webview.
 
@@ -187,6 +188,22 @@ iTerm2 uses for its tmux integration:
   window size is the pane size.
 
 ### 5.2 Size ownership: a terminal client wins
+
+**Correction (2026-11-10, tmux 3.7c).** `refresh-client -C @W:CxR` is the wrong
+tool under the fleet's `window-size latest`: once a control client has set any
+size, it counts as the latest client for every window of its session and lends
+its default 80x24 to all of them, including the one a terminal is showing, which
+stays shrunk after the control client leaves; `-C @W:` does not release a window
+(it falls to 80x24). So the app's client sets `refresh-client -f ignore-size`
+on attach and takes no part in tmux's size calculation, and sizes a window the
+way `presize.sh` does: `resize-window -t @W -x … -y …`, then `set -wu -t @W
+window-size` so no client holds it, then `resize-pane` on the agent so the rail
+keeps its width. A terminal that switches to such a window takes it, and the app
+sizes it again once the terminal leaves. Checked on a scratch server: the
+terminal's window kept 160x49 while the app sized another window of its session
+to 70x20. A failed command drops the rest of its control-mode command line, so
+`fleet-tmux` numbers replies per line and the app sends sizing commands one per
+line.
 
 **P6 done:** with a normal terminal client attached at 160x50 and the app's
 control client requesting 80x20 for the same window, the window became 80x20 and
@@ -541,11 +558,11 @@ installed, mirroring `Prefix g` for `desk`.
 
 ## 11. Milestones
 
-| | Scope | Done when |
-| --- | --- | --- |
+| | Scope | Done when | Status |
+| --- | --- | --- | --- |
 | M0 | Remaining proofs: P3, P4, P5, P7 | each recorded in this doc with versions, like the runtime contract's proofs |
-| M1 | Read-only: rail, one terminal tile (no input), inbox, events toasts, staleness | a cold-booted fleet displays in the app with every state glyph correct against the snapshot fixtures |
-| M2 | Interactive: keys, paste, mouse, selection, scrollback, resize with size ownership, answer, send, interrupt, kill, spawn, palette; editor tiles with cursor shape, focus events, OSC 52 clipboard and curly underlines; F1, F4, F5, F6 | the agent-fleet flows in `t-send.sh` pass when driven from the app, and a Neovim tile yanks to the macOS pasteboard and comes back after a cold boot |
+| M1 | Read-only: rail, one terminal tile (no input), inbox, events toasts, staleness | a cold-booted fleet displays in the app with every state glyph correct against the snapshot fixtures | **first cut done** (2026-11-10): `fleet-desktop` with no arguments opens the fleet. `fleet-core` reads the snapshot by the rules the Go reader follows and is tested against the same fixtures: every state glyph, tree guide and subtitle of the rail, the picker order (`mixed.picker-order`), the inbox order, short and extra-field rows, staleness, every theme preset. The window shows the rail, the selected agent's terminal (one control client per workspace with a tile, every agent of that workspace kept warm), the inbox, and toasts from `events --since` run when the log changes; the first poll only takes the cursor. Ran against the live fleet on NixOS (Xvfb) with no window resized; macOS CI opens it over `mixed.snapshot`. Open: the tile renders at the pane's own size and clips (resize is M2), tile colors are fixed rather than the theme's, and the snapshot and events log are polled by mtime every 100 and 200 ms rather than watched. |
+| M2 | Interactive: keys, paste, mouse, selection, scrollback, resize with size ownership, answer, send, interrupt, kill, spawn, palette; editor tiles with cursor shape, focus events, OSC 52 clipboard and curly underlines; F1, F4, F5, F6 | the agent-fleet flows in `t-send.sh` pass when driven from the app, and a Neovim tile yanks to the macOS pasteboard and comes back after a cold boot | **first slice done** (2026-11-10): keys (xterm encoding by the `Term`'s modes, `term::keys`; ASCII as `send-keys -H`, other text as `send-keys -l`, since `-H` re-encodes bytes above 0x7f as Latin-1), paste through `set-buffer` + `paste-buffer -p -d`, the Ctrl-a leader (Ctrl-a Ctrl-a, j/k, Space), F4 (`panes/<pane>.typed`, at most every 500 ms; `send` refuses `human_active` on it), and sizing with terminal ownership (below). Driven end to end on NixOS under Xvfb with xdotool against a scratch fleet: keys and a paste arrived byte-exact, the selected agent's window was sized to the tile with the rail kept, and a window a terminal was showing was left alone. |
 | M3 | Views and the Customize workflow; presets; F2, F3 | the headless customize test passes, and a hand-edited view reloads live |
 | M4 | Notifications, onboarding, packaging: a signed, notarized `.app` first (macOS shows notifications only for a bundled app identity), then a Nix flake output and `.deb`/AppImage | the `.app` from CI installs and runs on a clean Mac; Linux artifacts run on NixOS |
 
@@ -557,11 +574,11 @@ installed, mirroring `Prefix g` for `desk`.
 | --- | --- | --- |
 | P1 | Can one control client hold different sizes for two windows? | **done**: `refresh-client -C @0:80x20` and `@1:50x12` held together (tmux 3.6a). |
 | P2 | Which panes does `%output` cover? | **done**: every window of the attached session, current or not; nothing from other sessions. |
-| P3 | Does the GPUI terminal element keep up with a claude redraw storm across 6 tiles at 60 fps? | open. Zed's terminal, GPUI over `alacritty_terminal`, is the existence proof; this checks our element and our per-frame batching. |
-| P4 | After seeding from `capture-pane` plus replayed mode flags, do mouse, keypad and bracketed paste behave as in a real attach, for claude and codex? | open |
+| P3 | Does the GPUI terminal element keep up with a claude redraw storm across 6 tiles at 60 fps? | **CPU side done; presentation rate open on a real Mac.** `desktop/bench/p3.sh`: six 100x30 panes of the synthetic storm (12.1), one window, each tile a cached view painted cell-exact on a canvas (background quads plus one shaped run per style, GPUI's line cache reusing unchanged runs). The app's work per frame, root render to last tile painted: Linux release p50 1.4 ms, p99 3.4 to 4.4 ms over three runs (machine at load 10); macOS CI (`macos-26-arm64`, dev profile at opt-level 2) p50 0.9 ms, p99 3.3 ms. Presented frames are not yet proof: Linux ran on Xvfb with Mesa's software Vulkan (p50 interval 16 ms, p95 32 ms), and the 3-vCPU macOS VM delivered 38 fps (p95 50 ms) while starving the storm's own generators (155 of 180 updates/s). |
+| P4 | After seeding from `capture-pane` plus replayed mode flags, do mouse, keypad and bracketed paste behave as in a real attach, for claude and codex? | **done for the modes tmux reports**: a live fleet showed claude 2.1.318 in the alternate screen with all-motion SGR mouse (1003, 1006), Neovim with button-motion SGR mouse (1002, 1006) and both keypad modes, the rail with 1002. The seed reads `term::SEED_FORMAT` (size, cursor, `alternate_on`, `cursor_flag`, `insert_flag`, `keypad_cursor_flag`, `keypad_flag`, the three mouse flags, `mouse_sgr_flag`, `wrap_flag`, cursor shape and blink) in the same command line as `capture-pane`, so no output lands between them, and replays them after a full reset. `term/tests/seed.rs` seeds mid-stream from real tmux and requires the same modes, screen and cursor as a `Term` that saw the whole stream, for claude-like, Neovim-like and shell-like streams (it fails if any mode is left out). Bracketed paste and focus reporting have no tmux format and need none (`paste-buffer -p`, `select-pane`). Not covered: origin mode with a scroll region, and the normal screen beneath an alternate one (shown again only when the program leaves it). codex not checked: none was running. |
 | P5 | Do `refresh-client -A '%N:off'` and `-f pause-after=` behave as documented on tmux 3.2 to 3.6? | **partly done**: on 3.6a, `-A %N:off` stopped that pane's `%output` completely and `on` resumed it; `#{client_control_mode}` reads `1` for the app's client. With `-f pause-after=1` and a reader stalled for 2 s on a flooding pane, output switched to `%extended-output %N <age-ms>`, tmux sent `%pause %N`, and its RSS stayed at 6 MB, so a slow app cannot make tmux buffer without bound. Open: versions before 3.6. |
 | P6 | What happens when a normal client and the app share a window? | **done**: the control client's size wins until it detaches; hence the rule in 5.2. |
-| P7 | Does a `gpui-kit` hello window with one terminal tile build and run on macOS, then from a `nix-shell` on NixOS (Wayland and X11)? | open. macOS first: the build and headless tests on CI's `macos-latest`, the window on a real Mac. Pins the GPUI revision, the Xcode/SDK version, and the Nix native inputs (Vulkan loader, Wayland, xkbcommon, X11, fontconfig). |
+| P7 | Does a `gpui-kit` hello window with one terminal tile build and run on macOS, then from a `nix-shell` on NixOS (Wayland and X11)? | **done except Wayland and a real Mac**: `desktop/` (`fleet-tmux`, `term`, `app`) on `gpui-kit` 0.8.0, which pins `gpui-pre` 0.3.9 (zed@93d7456), built with Rust 1.98.1 (`desktop/rust-toolchain.toml`, Zed's pin at that snapshot; nixpkgs' 1.92 is too old). On CI's `macos-26-arm64` image the workspace tests pass and the window opens on the runner's GUI session (Metal, shaders compiled at build time with the image's Xcode), seeding a scratch pane and then showing live output. On NixOS, `desktop/shell.nix` supplies the native inputs (Vulkan loader, Wayland, xkbcommon, X11, fontconfig, freetype) and the same window rendered under Xvfb with Mesa's lavapipe Vulkan. Open: a Wayland session and a real Mac. |
 | P8 | With Neovim in a pane and only a control client attached, does tmux deliver focus in/out to the pane when the app switches the active pane, and report `%paste-buffer-changed` after an OSC 52 yank? | **done** (tmux 3.6a, Neovim 0.11.5): `select-pane` between two panes of one window fired Neovim's `FocusLost` and `FocusGained`, and so did `send-keys -H 1b 5b 4f` / `1b 5b 49` with no client involved; with `set-clipboard on`, an OSC 52 write created `buffer0` and the control client got `%paste-buffer-changed buffer0`. With tmux's default `external`, which the fleet runs today, no buffer is created (F6). |
 
 ### 12.1 Early performance

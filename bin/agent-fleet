@@ -3017,7 +3017,8 @@ consumption receipt. Prints one line of key=value fields:
   busy         the agent is mid-turn: nothing sent, queue it and retry           exit 3
   refused      nothing sent; reason says why (waiting_on_input → use answer,
                human_active: a client typed into, attached to or switched to
-               the pane's session less than --idle seconds ago (default 2) —
+               the pane's session, or Fleet Desktop typed into the pane, less
+               than --idle seconds ago (default 2) —
                a paste would merge with their typing, so retry;
                composer_busy: the prompt box already holds typed text (read
                from the screen; the dim placeholder hint does not count);
@@ -3233,6 +3234,10 @@ cmd_send() {
   read -r act created ppid mode < <(tx display-message -p -t "$pane" '#{session_activity} #{session_created} #{pane_pid} #{pane_in_mode}' 2>/dev/null || echo '0 0 - 0')
   af_now
   if [[ "$act" =~ ^[0-9]+$ && "$act" != "$created" ]] && (( AF_NOW - act < idle )); then refuse human_active; fi
+  # Fleet Desktop types through send-keys, which that clock never sees; it
+  # touches panes/<pane>.typed while the user types instead.
+  local typed; typed="$(stat -c %Y "$AF_CACHE_DIR/panes/$pane.typed" 2>/dev/null || stat -f %m "$AF_CACHE_DIR/panes/$pane.typed" 2>/dev/null || echo 0)"
+  (( AF_NOW - typed < idle )) && refuse human_active
   # …and text already sitting in the composer (older than --idle) would too.
   send_composer "$pane" "$kind"
   [[ -z "$SEND_COMPOSER" ]] || refuse composer_busy
